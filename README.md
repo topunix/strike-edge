@@ -60,7 +60,7 @@ Strike Edge adds what a Strike trader needs: Strike coverage, results after fees
 <summary><b>Screenshots (mobile and desktop)</b></summary>
 
 <p>
-<img src="docs/screenshots/home-mobile.jpg" width="240" alt="Strike Edge dashboard on a 375px phone: headline and controls">
+<img src="docs/screenshots/home-mobile.jpg" width="240" alt="Strike Edge dashboard on a 375px phone: where Strike is cheapest right now">
 <img src="docs/screenshots/home-hold-mobile.jpg" width="240" alt="Cheapest venue to hold a long position, shown as cards on a 375px phone">
 <img src="docs/screenshots/report-charts-mobile.jpg" width="240" alt="Funding history and cumulative estimated net charts on a 375px phone">
 </p>

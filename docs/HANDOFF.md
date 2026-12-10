@@ -480,3 +480,82 @@ makes about 30 requests and passes under the default limit.
 
 - Browsers other than Chromium.
 - Behavior on Render (CDN or proxy caching of HTML with `Vary`); no deploy was made.
+
+## Pre-push checks (after Phase 5)
+
+Requested before pushing: three checks, new README screenshots, one commit. Nothing pushed or
+deployed.
+
+### 1. Vendored htmx
+
+- `app/static/vendor/htmx-2.0.4.min.js` is htmx **2.0.4**, unmodified.
+- SHA-256 `e209dda5c8235479f3166defc7750e1dbcd5a5c1808b7792fc2e6733768fb447`, identical to:
+  - `dist/htmx.min.js` in the npm tarball `htmx.org-2.0.4.tgz`. The tarball's sha512 matches the
+    registry's published `dist.integrity`
+    (`sha512-HLxMCdfXDOJirs3vBZl/ZLoY+c7PfM4Ahr2Ad4YXh6d22T5ltbTXFFkpx9Tgb2vvmWFMbIc3LqN2ToNkZJvyYQ==`);
+  - the GitHub release asset `v2.0.4/htmx.min.js`;
+  - `https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js`.
+- Its sha384 equals the SRI hash the original commit pinned
+  (`sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+`).
+  `htmx-LICENSE.txt` is byte-identical to the package's `LICENSE` (0BSD).
+- No restore was needed. The file contains no em dash, so the repo-wide guard tests
+  (`test_no_em_dashes_in_repo_text_files` in `tests/test_web.py`, `repo_text_files()` in
+  `tests/test_rename.py`) pass without an exemption. I did not add one, because your rule
+  applied only if the file had been modified. Note: those guards do scan `app/static/vendor`, so
+  a future htmx version containing an em dash or the old product name would fail them. Exempting
+  the vendor folder then is the right fix, not editing the file.
+
+### 2. Vary on partial responses
+
+- Only `GET /` returns a partial for HX-Request (`is_partial_request` in `app/web.py`; no other
+  route reads the header). It sends `Vary: HX-Request, HX-History-Restore-Request` on every
+  response: full page, partial and history restore.
+- Checked all 6 tabs, with an invalid query value, times the 3 header combinations, times
+  `Accept-Encoding` identity and gzip (36 responses): all carry both values. GZipMiddleware appends
+  `Accept-Encoding` to the existing header instead of replacing it. `CacheMiddleware` caches only
+  `/api/v1/*`, so no HTML is cached server-side. `/report` never returns a partial.
+- Already covered by `test_home_htmx_partial_vs_full_page_and_vary`; no change was needed, so no
+  test was added.
+
+### 3. STRIKE_REFERRAL_CODE on main (report only, nothing changed)
+
+Read in exactly one place: `app/config.py:247` on main (`Settings.from_env`,
+`e.get("STRIKE_REFERRAL_CODE") or None`). It is used in exactly one function, `Settings.trade_url()`
+(`app/config.py:262-265`). That function returns
+`https://v2.strikefinance.org/referral/accept?code=<CODE>` when the variable is set, otherwise
+`https://v2.strikefinance.org`. `render.yaml:17` declares it with `sync: false` (set in the Render
+dashboard, not in the repo).
+
+Every place that uses `trade_url()` on main:
+- Dashboard, every "Trade on Strike" button (via `"trade_url"` in `common()`, `app/web.py:202`):
+  - top two-leg opportunity cards (`_macros.html:53`, `opp_row`);
+  - "Cheapest to hold" cards (`index.html:133`);
+  - "Move to Strike?" result (`index.html:239`);
+  - "Only on Strike" cards (`index.html:299`).
+- JSON API `trade_url` field (`app/api.py`):
+  - every row of `/api/v1/opportunities`, ranked and unranked (`to_opportunity`, line 261);
+  - every market in `/api/v1/snapshot` (line 323);
+  - `/api/v1/switch` (`switch_data`, line 595).
+- MCP tools, through the same functions: `get_opportunities` and `get_switch_estimate`.
+- Not affected: `/api/v1/holding-cost`, `/api/v1/report`, `/api/v1/history`, `get_holding_cost`,
+  `get_report`, `/report`, llms.txt. The captured examples in `app/examples/*.json` show the plain
+  URL.
+- No referral label, disclosure or geo filter exists on main.
+- Live check, a read-only GET on 2026-12-10 04:33 UTC: `https://strike-edge.onrender.com/api/v1/snapshot`
+  returned `trade_url` `https://v2.strikefinance.org` for every market. All 25 Strike links on
+  `/?tab=hold` were plain. So no code is set in production right now.
+- This branch changes none of this. The Phase 4 "Open on Strike" links never carry a code.
+- Related observation, not changed: on "Cheapest to hold" every card shows a primary "Trade on
+  Strike" button, including cards where another venue is cheapest (as on main). Worth
+  reviewing with the Phase 7 link work.
+
+### Screenshots
+
+- All 8 files in `docs/screenshots` were regenerated with `scripts/check_layout.py`. They were
+  taken against a local server on live data after the 30-day backfill finished (119 of 119 jobs),
+  at 375px and 1280px. The layout check passed and each image was checked by eye.
+- The README alt text for the mobile home shot now describes the new first screen.
+
+### Tests
+
+- 376 passed, 2 skipped (live). Unchanged from Phase 5. `ruff check .` clean.
