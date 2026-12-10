@@ -138,3 +138,13 @@ block inside `README.md`; it is not a Python file and was left alone.
 - `tests/test_live_smoke.py` hard-codes 31 Strike markets (would fail live today).
 - `docs/TODO-rate-limit-client-key.md`: the inbound limiter keys on the first `X-Forwarded-For` entry,
   which a client controls. Known and accepted by the owner.
+
+## Phase 1
+
+The Phase 1 deliverable is kept outside the repository at the owner's request. No
+application code changed in this phase.
+
+### Tests
+
+- 283 passed, 1 skipped (same as baseline).
+
