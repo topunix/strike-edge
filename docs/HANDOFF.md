@@ -203,3 +203,102 @@ application code changed in this phase.
 
 - `list_markets` against the live venues was not run in tests (fixtures only). The live endpoints
   were reachable in Phase 0 and have the same shapes as the fixtures.
+
+## Phase 3: Automatic market discovery
+
+### What changed
+
+- `app/discovery.py` (new): fetches each venue's listing through the Phase 2 `list_markets`
+  method, normalizes every Strike market to `BASE-USD` and matches it on each other venue.
+  Matching rules, in order:
+  1. A reviewed non-match (`NO_MATCH` in `app/config.py`) wins: NAS100 is not Hyperliquid
+     `xyz:XYZ100` (a different index).
+  2. A reviewed ambiguity (`REVIEWED_AMBIGUOUS`) is reported with the live candidates:
+     SKHYNIX on Hyperliquid (`xyz:SKHX`, `xyz:SKHY`).
+  3. Candidates must be perpetual, active, linear, with quote and settlement in USD, USDT or USDC.
+  4. Venue naming comes from a reviewed alias table (`VENUE_ALIASES`: XAU to GOLD, WTI to CL,
+     SP500 to US500, NAS100 to US100 and so on). No suffix stripping: LIT does not match LITE.
+  5. Hyperliquid dex: crypto on the main dex, reviewed TradFi on `xyz`, unreviewed on either.
+     A `k`-prefixed 1000x contract alone is reported ambiguous, not matched.
+  6. Several candidates that differ only in settlement currency resolve by a fixed preference
+     (USDT, USDC, USD). Anything else with more than one candidate is ambiguous and not used.
+- Statuses: `matched`, `not_listed`, `ambiguous`, `listing_failed`, mapped onto the three data
+  states (available, not_listed, unavailable). A failed listing keeps the last good native id
+  for that venue; with none, the venue is `listing_failed` (unavailable), never `not_listed`.
+  If Strike's own listing fails, the current map stays in use.
+- `app/config.py`: the hand-built symbol tables became a 31-row `_LAST_KNOWN` fallback (verified
+  identical to the old `SYMBOL_MAP` in native ids, notes, ticker-only flags, asset classes and
+  order). `MarketMap` gained `asset_class_hint`, `unreviewed` and `unresolved`. Nine new markets
+  were reviewed and added to `ASSET_CLASS`: AAVE, DOGE, ENA, LIT, SUI, UNI (crypto), AMD, INTC,
+  MSTR (us_equity).
+- `app/runtime.py`: discovery runs at startup before the first poll and then hourly. The new map
+  replaces the engine's map in one assignment and is pushed to the adapters, poller and
+  backfiller; the report cache is cleared.
+- `app/engine.py`: `unresolved(m)`; `strike_only` leaves out markets whose match is unknown on an
+  enabled venue (they may well be listed there).
+- `GET /api/v1/markets` (new, additive): per market and venue, `match` (how discovery matched),
+  `status` (data state), native id, candidates, reason and source timestamp; computed counts;
+  venue errors; skipped Strike markets.
+- Hardcoded counts and lists removed from copy: README ("today all 31" and the Symbol map
+  paragraph with "31 / 28 / 10 / 18" and the six-name list), `docs/DEMO.md` (six-name list),
+  `/llms.txt` (six-name list, now computed from the live map) and the `include_unverified`
+  OpenAPI description ("CXMT, DRAM, ..."). MCP tool descriptions had no market lists.
+- Only on Strike tab: a note names markets with no competitor whose match is unknown, with the
+  reason. It renders nothing when there are none, so the page is unchanged today.
+- `/llms.txt`: endpoint 7 is now `/api/v1/markets`; healthz moved to 8 and MCP to 9.
+
+### Live result (2026-12-10, read only)
+
+- Strike lists 41 markets (not 34 as in the prompt). All 41 discovered, none skipped.
+- 10 new since the fixtures: AAVE, AMD, DOGE, ENA, INTC, LIT, MSTR, SUI, UNI match on both
+  venues; ANT matches only `xyz:ANT` on Hyperliquid.
+- Every one of the 31 last-known matches is reproduced with the same native ids.
+- One ambiguous match: SKHYNIX on Hyperliquid. No market without a competitor.
+- Ticker-only now: ANT, CXMT, DRAM, MINIMAX, SPCX, UNITREE, ZHIPU.
+
+### Decisions
+
+- Reviewed versus unreviewed. A new Strike market whose base is not in the reviewed table is
+  matched by listings but flagged ticker-only (Low confidence, out of default rankings) until a
+  person reviews it. Discovery can find a same-named listing; it cannot prove it is the same
+  underlying. The nine reviewed bases were checked against live mark prices (within 1%).
+- ANT stays unreviewed: the only listing is `xyz:ANT` (price about 118) and the underlying could
+  not be identified.
+- USD, USDT and USDC are all treated as USD-pegged quotes. Strike's live `exchangeInfo` reports
+  margin asset USD while the fixtures and config comments say USDT; both count as USD-pegged,
+  so matching does not depend on which is right. Not changed in config comments.
+- The 31-row last-known map stays as a fallback so the app works when Strike's listing is down
+  at startup, and so the fixture-based tests keep their 31 markets. Tests that count 31 test the
+  fixtures, not copy.
+- Discovery runs hourly: Strike adds markets rarely and the listings are cheap single calls.
+- Markets are sorted alphabetically after discovery (the venue's listing order is not stable).
+- The last-known fallback reports SKHYNIX ambiguous with its reason but no candidates, because
+  candidates are only known from a live listing.
+
+### Intended output changes (golden hashes regenerated)
+
+- `/openapi.json`: the new path and schemas, and the reworded `include_unverified` description.
+- `/llms.txt`: the new endpoint entry and renumbering. The computed ticker-only line is
+  byte-identical to the old text on the fixture data.
+- Every other surface (90 cases minus these 6) is byte-identical to Phase 2. `/api/v1/markets`
+  was added to the golden set (93 cases) so Phases 4 and 5 prove it stays unchanged.
+- Test edits, both intended: `tests/test_rename.py` now asserts the computed-count README
+  sentence instead of "today all 31", and the quickstart has 8 curl lines (was 7).
+  `tests/test_live_smoke.py` compares against discovery instead of a typed 31.
+
+### Tests
+
+- 354 passed, 2 skipped (both live). Phase 2 was 316 passed, 1 skipped. New: 24 in
+  `tests/test_discovery.py` (match, not listed, failed fetch, ambiguous symbol, aliases, suffix
+  look-alikes, settlement preference, inverse and inactive contracts, reviewed non-match, 1000x
+  variant, failed Strike listing, unreviewed hint), 14 in `tests/test_markets.py` (endpoint,
+  three data states, disabled venue, runtime refresh adding a market, failed venue listing,
+  failed Strike listing, Only-tab note, computed llms copy), 1 new live test.
+- Live tests run with `RUN_LIVE=1`: 2 passed.
+- `ruff check` and `ruff format --check` on `app` and `tests` clean.
+
+### Not verified
+
+- The hourly loop was not run for an hour; its body (`refresh_markets`) is tested directly.
+- What Strike's web app does with a brand-new market's URL was not checked (Phase 4 topic).
+- The `xyz:ANT` underlying is unknown.

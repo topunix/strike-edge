@@ -157,6 +157,10 @@ class Engine:
             if registry.lists(v, m) and v in self.settings.enabled_venues
         ]
 
+    def unresolved(self, m: MarketMap) -> list[tuple[str, str]]:
+        """Enabled venues where the match is ambiguous or the listing could not be fetched."""
+        return [(v, why) for v, why in m.unresolved if v in self.settings.enabled_venues]
+
     def native(self, venue: str, m: MarketMap) -> str:
         return registry.native_symbol(venue, m) or ""
 
@@ -436,8 +440,8 @@ class Engine:
     def strike_only(self, notional: float) -> list[StrikeOnlyRow]:
         out = []
         for m in self.markets.values():
-            if self.competitors(m):
-                continue
+            if self.competitors(m) or self.unresolved(m):
+                continue  # compared, or a venue's match is unknown: not "only on Strike"
             lg = self.leg(STRIKE, m, notional, "taker")
             is_open, reason = self.hour_status(m)
             out.append(

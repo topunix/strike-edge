@@ -101,7 +101,8 @@ class Poller:
     def snapshot_payload(self, now: int) -> dict:
         """Compact record: quotes plus the ranked opportunities at default parameters."""
         s = self.settings
-        engine = Engine(s, self.state, self.store, lambda: now)
+        markets = {m.strike: m for m in self.markets}
+        engine = Engine(s, self.state, self.store, lambda: now, markets)
         ranked, _ = engine.opportunities(s.default_notional, s.default_hours, "taker")
         quotes = {
             v: {

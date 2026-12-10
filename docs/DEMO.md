@@ -90,6 +90,6 @@ On a phone, open the home page. Each row is a card: market, strategy, 1 day, 1 w
 - **Is this profit or arbitrage?** No. They are estimates after modeled costs, assuming current funding persists.
 - **Where do fees come from?** Strike 0.050% taker and -0.005% maker rebate (base tier, from Strike's fee docs); Hyperliquid 0.045% and 0.015% from its docs; OKX 0.050% and 0.020% for the regular tier. They are configurable.
 - **What does "HL fee unverified" mean?** Hyperliquid's HIP-3 markets (stocks, gold, WTI) carry a deployer fee its API does not expose. We use the base fee and lower the confidence one level.
-- **What are the "ticker match only" markets?** CXMT, DRAM, MINIMAX, SPCX, UNITREE and ZHIPU share a ticker across venues but we cannot verify the contracts are the same, so they are Low confidence and not ranked by default.
+- **What are the "ticker match only" markets?** Markets that share a ticker across venues where we cannot verify the contracts are the same, including newly listed Strike markets that have not been reviewed yet. They are Low confidence and not ranked by default. The current list is computed from live listings and shown in `/llms.txt` and `/api/v1/markets`.
 - **Why is a row greyed or missing?** Stale data (older than 5 minutes), a book too thin for the size, or missing funding data. Missing is never shown as zero.
 - **What if the site just woke up?** Free hosting sleeps. History needs about 3 minutes to reload; the live numbers work immediately.

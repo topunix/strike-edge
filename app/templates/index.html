@@ -301,9 +301,12 @@
     </article>
     {% endfor %}
   </div>
-  {% else %}
+  {% elif not only_unresolved %}
   <p class="notice">Every Strike market currently has at least one matched competitor on Hyperliquid or OKX, so all of them are compared in the other views. This section lists any Strike market that has no match.</p>
   {% endif %}
+  {%- if only_unresolved %}
+  <p class="fine">Not listed here because the match is unknown, not missing: {% for u in only_unresolved %}{{ u.market }} ({{ u.reasons }}){{ '; ' if not loop.last else '.' }}{% endfor %} See <a href="/api/v1/markets">/api/v1/markets</a>.</p>
+  {%- endif %}
 </section>
 {% endif %}
 

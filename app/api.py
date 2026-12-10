@@ -31,15 +31,19 @@ from app.schemas import (
     HoldingCostResponse,
     LegOut,
     LineItem,
+    MarketListing,
     MarketSnapshot,
+    MarketsResponse,
     OpportunitiesResponse,
     Opportunity,
     ReportResponse,
     Side,
+    SkippedMarket,
     SnapshotResponse,
     SwitchResponse,
     VenueHealth,
     VenueHoldingCost,
+    VenueListing,
     VenueQuote,
     VenueStatus,
 )
@@ -75,6 +79,8 @@ class Context:
     clients: dict[str, Any] = field(default_factory=dict)
     limiter: SlidingWindowLimiter | None = None
     poller_started: bool = False
+    poller: Any = None
+    discovery: Any = None  # app.discovery.Discovery once discovery has run
     _report_cache: tuple[int, dict] | None = None
 
     def report(self, ttl_ms: int = 60_000) -> dict:
@@ -353,7 +359,8 @@ def opportunities(
         str | None, Query(description="e.g. BTC-USD or BTC", examples=["BTC-USD"])
     ] = None,
     include_unverified: Annotated[
-        bool, Query(description="Rank ticker-only matches (CXMT, DRAM, ...) too.")
+        bool,
+        Query(description="Rank ticker-only matches too (see ticker_only in /api/v1/markets)."),
     ] = False,
 ) -> OpportunitiesResponse:
     return opportunities_data(
@@ -722,6 +729,83 @@ def history(
 
 
 @router.get(
+    "/api/v1/markets",
+    response_model=MarketsResponse,
+    tags=["v1"],
+    summary="Every Strike market and how it was matched on each venue (market discovery)",
+)
+def markets(request: Request) -> MarketsResponse:
+    return markets_data(ctx_of(request))
+
+
+def markets_data(ctx: Context) -> MarketsResponse:
+    """Discovery result plus live data state, per market and venue.
+
+    Three data states stay distinct: available, not_listed (the venue's own list does not have
+    it) and unavailable (listed or possibly listed, but no fresh data, or the match is unknown).
+    """
+    from app import discovery as disc
+    from app.adapters.contract import build_market_data
+
+    eng, s, now = ctx.engine, ctx.settings, ctx.now_ms()
+    d = ctx.discovery or disc.from_map(eng.markets)
+    rows: list[MarketListing] = []
+    counts = dict.fromkeys(
+        ("strike_markets", "compared", "strike_only", "ambiguous", "listing_failed"), 0
+    )
+    only = {r.market.strike for r in eng.strike_only(s.default_notional)}
+    for sym, m in eng.markets.items():
+        venues: dict[str, VenueListing] = {}
+        for v, vm in d.matches.get(sym, {}).items():
+            row = VenueListing(
+                status=disc.DATA_STATE[vm.status],  # type: ignore[arg-type]
+                match=vm.status,  # type: ignore[arg-type]
+                native_symbol=vm.native_symbol,
+                candidates=list(vm.candidates),
+                reason=vm.reason,
+            )
+            if vm.status == disc.MATCHED:
+                q = ctx.state.quotes.get(v, {}).get(sym)
+                md = build_market_data(v, sym, vm.native_symbol, q, None, None, None, now)
+                row.status = md.status  # type: ignore[assignment]
+                row.source_ts_ms = md.source_ts_ms
+                if v not in s.enabled_venues:
+                    row.status, row.reason = "unavailable", "venue disabled (ENABLED_VENUES)"
+                elif md.status != "available":
+                    row.reason = "no data retrieved yet" if q is None else "stale data"
+            elif vm.status in (disc.AMBIGUOUS, disc.LISTING_FAILED):
+                counts[vm.status] += 1
+            venues[v] = row
+        compared = bool(eng.competitors(m))
+        counts["strike_markets"] += 1
+        counts["compared"] += compared
+        counts["strike_only"] += sym in only
+        rows.append(
+            MarketListing(
+                symbol=sym,
+                asset_class=m.asset_class,
+                reviewed=not m.unreviewed,
+                ticker_only=m.ticker_only,
+                compared=compared,
+                note=m.note,
+                venues=venues,
+            )
+        )
+    counts["skipped"] = len(d.skipped)
+    n, h = s.default_notional, s.default_hours
+    return MarketsResponse(
+        **envelope(ctx, n, h, "taker"),
+        discovery_source=d.source,  # type: ignore[arg-type]
+        discovered_at_ms=d.ts_ms,
+        discovered_at_iso=iso(d.ts_ms),
+        venue_errors=d.venue_errors,
+        counts=counts,
+        markets=rows,
+        skipped=[SkippedMarket(native_symbol=a, reason=b) for a, b in d.skipped],
+    )
+
+
+@router.get(
     "/healthz",
     response_model=HealthResponse,
     tags=["ops"],
@@ -789,4 +873,5 @@ def healthz(request: Request) -> HealthResponse:
 @router.get("/llms.txt", response_class=PlainTextResponse, include_in_schema=False)
 def llms(request: Request) -> PlainTextResponse:
     base = str(request.base_url).rstrip("/")
-    return PlainTextResponse(llms_text(base), media_type="text/plain; charset=utf-8")
+    markets = ctx_of(request).engine.markets.values()
+    return PlainTextResponse(llms_text(base, markets), media_type="text/plain; charset=utf-8")

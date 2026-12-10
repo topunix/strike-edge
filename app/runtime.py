@@ -17,8 +17,9 @@ from app import api
 from app.adapters.base import UpstreamClient
 from app.adapters.registry import ADAPTERS
 from app.backfill import Backfiller
-from app.config import SYMBOL_MAP, Settings
+from app.config import STRIKE, SYMBOL_MAP, Settings
 from app.db import Store
+from app.discovery import Discovery, discover
 from app.engine import Engine
 from app.middleware import SlidingWindowLimiter
 from app.poller import Poller
@@ -40,7 +41,7 @@ def build_context(
     now = now_ms or (lambda: int(time.time() * 1000))
     store = store or Store(db_path)
     state = state or LiveState()
-    engine = Engine(settings, state, store, now)
+    engine = Engine(settings, state, store, now, dict(SYMBOL_MAP))  # replaced by discovery
     return api.Context(settings, state, store, engine, now, limiter=limiter)
 
 
@@ -54,13 +55,56 @@ async def backfill_loop(bf: Backfiller, every_seconds: float = 1800.0) -> None:
         await asyncio.sleep(every_seconds)
 
 
+async def _listing(adapter):
+    try:
+        return await adapter.list_markets()
+    except Exception as exc:  # recorded per venue; never read as "not listed"
+        return exc
+
+
+async def refresh_markets(ctx: api.Context, adapters: dict) -> Discovery:
+    """Run discovery against every venue's listing and switch the app to the result.
+
+    The new map replaces the old one in a single assignment, so a request being served keeps a
+    consistent map. Poller, backfill and adapters pick it up on their next pass.
+    """
+    others = {v: await _listing(a) for v, a in adapters.items() if v != STRIKE}
+    d = discover(await _listing(adapters[STRIKE]), others, ctx.engine.markets, ctx.now_ms())
+    for v, err in d.venue_errors.items():
+        log.warning("market listing for %s failed: %s", v, err)
+    apply_discovery(ctx, d, adapters)
+    return d
+
+
+def apply_discovery(ctx: api.Context, d: Discovery, adapters: dict | None = None) -> None:
+    ctx.discovery = d
+    ctx.engine.markets = dict(d.markets)
+    markets = list(d.markets.values())
+    for a in (adapters or {}).values():
+        a.set_markets(markets)
+    if ctx.poller is not None:
+        ctx.poller.markets = markets
+    if ctx.backfiller is not None:
+        ctx.backfiller.markets = markets
+    ctx._report_cache = None
+
+
+async def discovery_loop(ctx: api.Context, adapters: dict, every_seconds: float = 3600.0) -> None:
+    """Re-discover markets every hour, so new Strike listings appear without a deploy."""
+    while True:
+        await asyncio.sleep(every_seconds)
+        try:
+            await refresh_markets(ctx, adapters)
+        except Exception:
+            log.exception("market discovery failed")
+
+
 @asynccontextmanager
 async def background(ctx: api.Context) -> AsyncIterator[None]:
     """Run the 60 second poller and the history backfill until the context exits."""
     settings, state, store, now = ctx.settings, ctx.state, ctx.store, ctx.now_ms
-    markets = list(SYMBOL_MAP.values())
     f = settings.budget_fraction
-    adapters = {v: cls.create(markets, f) for v, cls in ADAPTERS.items()}
+    adapters = {v: cls.create(list(ctx.engine.markets.values()), f) for v, cls in ADAPTERS.items()}
     clients: dict[str, UpstreamClient] = {v: a.client for v, a in adapters.items()}
     ctx.clients = clients
     enabled = {v: a for v, a in adapters.items() if v in settings.enabled_venues}
@@ -70,10 +114,16 @@ async def background(ctx: api.Context) -> AsyncIterator[None]:
         for a in adapters.values():  # rate limits, contract sizes; failures are tolerated
             with contextlib.suppress(Exception):
                 await a.start(f)
-        poller = Poller(settings, state, store, enabled, markets, now)
-        ctx.backfiller = Backfiller(store, enabled, markets, now_ms=now)
-        tasks.append(asyncio.create_task(poller.run_forever(), name="poller"))
+        try:  # before the first poll, so new Strike markets are polled from the start
+            await refresh_markets(ctx, adapters)
+        except Exception:
+            log.exception("market discovery failed; using the last-known market map")
+        current = list(ctx.engine.markets.values())
+        ctx.poller = Poller(settings, state, store, enabled, current, now)
+        ctx.backfiller = Backfiller(store, enabled, current, now_ms=now)
+        tasks.append(asyncio.create_task(ctx.poller.run_forever(), name="poller"))
         tasks.append(asyncio.create_task(backfill_loop(ctx.backfiller), name="backfill"))
+        tasks.append(asyncio.create_task(discovery_loop(ctx, adapters), name="discovery"))
 
     tasks.append(asyncio.create_task(start(), name="startup"))
     try:

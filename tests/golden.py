@@ -7,6 +7,8 @@ Regenerate only when an output change is intended, and say why in docs/HANDOFF.m
     python -m tests.golden --write
 Show which cases differ from the stored hashes:
     python -m tests.golden
+Write every body to DIR as well, to diff two versions of the code:
+    python -m tests.golden --dump DIR
 """
 
 from __future__ import annotations
@@ -53,6 +55,7 @@ API = [
     "/api/v1/switch?symbol=sol&side=short&from_venue=okx&hours=720&notional=50000",
     "/api/v1/report",
     "/api/v1/history?symbol=BTC-USD&days=7",
+    "/api/v1/markets",
     "/healthz",
     "/llms.txt",
     "/openapi.json",
@@ -95,19 +98,29 @@ async def _mcp(server, tool, args) -> str:
     return json.dumps(res.structured_content, sort_keys=True)
 
 
-def collect() -> dict[str, str]:
+def collect(dump: Path | None = None) -> dict[str, str]:
+    """Hash every case. With `dump`, also write each body to a file there for diffing."""
     from tests.test_web import make
 
     out: dict[str, str] = {}
+
+    def keep(key: str, text: str) -> None:
+        if dump is not None:
+            name = hashlib.sha1(key.encode()).hexdigest()[:10]
+            (dump / f"{name}.txt").write_text(f"{key}\n{text}")
+
     for name, kw in SCENARIOS.items():
         app, c = make(**kw())
         for path in WEB + API:
             r = c.get(path)
             out[f"{name} {path}"] = f"{r.status_code} {_h(r.text)}"
+            keep(f"{name} {path}", r.text)
         server = build_mcp_server(app.state.ctx)
         for tool, args in MCP:
             text = asyncio.run(_mcp(server, tool, args))
-            out[f"{name} mcp:{tool} {json.dumps(args, sort_keys=True)}"] = _h(text)
+            key = f"{name} mcp:{tool} {json.dumps(args, sort_keys=True)}"
+            out[key] = _h(text)
+            keep(key, text)
     return out
 
 
@@ -115,7 +128,11 @@ def main(argv: list[str]) -> int:
     import logging
 
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    got = collect()
+    dump = None
+    if "--dump" in argv:  # python -m tests.golden --dump DIR
+        dump = Path(argv[argv.index("--dump") + 1])
+        dump.mkdir(parents=True, exist_ok=True)
+    got = collect(dump)
     if "--write" in argv:
         HASHES.write_text(json.dumps(got, indent=1, sort_keys=True) + "\n")
         print(f"wrote {len(got)} hashes to {HASHES}")

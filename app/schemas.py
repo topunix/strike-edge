@@ -425,3 +425,63 @@ class HealthResponse(BaseModel):
     snapshots_stored: int
     inbound_rate_limit_per_minute: int
     model_config = ConfigDict(json_schema_extra={"examples": []})
+
+
+DataState = Literal["available", "not_listed", "unavailable"]
+MatchStatus = Literal["matched", "not_listed", "ambiguous", "listing_failed"]
+
+
+class VenueListing(BaseModel):
+    status: DataState = Field(
+        description="available: listed and fresh data retrieved. not_listed: the venue's own "
+        "market list does not have it. unavailable: listed (or possibly listed), but data could "
+        "not be retrieved, is stale, or the match is ambiguous or unknown."
+    )
+    match: MatchStatus = Field(
+        description="How discovery matched this market on the venue. listing_failed means the "
+        "venue's market list could not be fetched; it never means not listed."
+    )
+    native_symbol: str | None = Field(description="The venue's own identifier, when matched.")
+    candidates: list[str] = Field(
+        default_factory=list, description="Listings that fit when the match is ambiguous."
+    )
+    reason: str | None = Field(default=None, description="Why, when not available.")
+    source_ts_ms: int | None = Field(default=None, description="Newest quote time, UTC epoch ms.")
+
+
+class MarketListing(BaseModel):
+    symbol: str = Field(examples=["BTC-USD"])
+    asset_class: str
+    reviewed: bool = Field(
+        description="false for a newly listed market whose underlying has not been reviewed; "
+        "such matches are ticker-only."
+    )
+    ticker_only: bool
+    compared: bool = Field(description="At least one enabled venue besides Strike is matched.")
+    note: str
+    venues: dict[str, VenueListing]
+
+
+class SkippedMarket(BaseModel):
+    native_symbol: str
+    reason: str
+
+
+class MarketsResponse(Envelope):
+    discovery_source: Literal["discovered", "last_known"] = Field(
+        description="discovered: from the venues' live market lists. last_known: the built-in "
+        "fallback map, used until discovery succeeds or while Strike's listing is unavailable."
+    )
+    discovered_at_ms: int | None
+    discovered_at_iso: str | None
+    venue_errors: dict[str, str] = Field(
+        description="Venues whose market list could not be fetched in the last discovery."
+    )
+    counts: dict[str, int] = Field(
+        description="strike_markets, compared, strike_only, ambiguous, listing_failed, skipped.",
+        examples=[{"strike_markets": 41, "compared": 40, "strike_only": 0}],
+    )
+    markets: list[MarketListing]
+    skipped: list[SkippedMarket] = Field(
+        description="Strike listings not compared (not a perpetual, not trading, non-USD quote)."
+    )

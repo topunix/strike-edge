@@ -77,7 +77,7 @@ Desktop: [report](docs/screenshots/report-desktop.jpg) and [cheapest to hold](do
 - **Cheapest venue to hold.** One long or short position: entry and exit fees plus slippage plus funding for the holding period, per venue, with the best venue, the worst venue and the dollar gap. A direction toggle switches between long and short.
 - **Move to Strike?** If you already hold a long or short on Hyperliquid or OKX, it compares keeping the position there with closing it and reopening on Strike over 1 week, 2 weeks or 1 month: the estimated saving (or a plain "staying is cheaper"), what switching costs up front, the hours until it pays for itself, and how often Strike was the cheaper venue for your side over the last 30 days.
 - **Periods.** Rows show 1-day, 1-week and 1-month estimates side by side, assuming current funding persists. Round-trip costs are paid once, so short holds rarely cover them. The dashboard defaults to a 1-week hold.
-- **Markets only on Strike.** Any Strike market without a matched competitor appears in its own section; today all 31 Strike markets have a match.
+- **Markets only on Strike.** Any Strike market without a matched competitor appears in its own section. The count is computed from the live market list; a market whose match is ambiguous or whose venue listing could not be fetched is named separately, never shown as unlisted.
 - **Historical report (`/report`).** 30 days of funding for every matched market: share of hours the two-leg carry was positive, days to cover round-trip fees, cumulative estimated net over 7 and 30 days, longest favorable stretch, and the share of hours Strike was the cheaper venue for longs and shorts. It starts with generated key findings and has two charts.
 
 ## How it uses Strike's API
@@ -137,7 +137,7 @@ Based on data freshness (all legs under 2 minutes), book depth at your size, and
 
 ### Symbol map
 
-Only exact underlying matches are mapped: all 31 Strike markets match on OKX; 28 also match on Hyperliquid (10 on the main dex, 18 on the HIP-3 `xyz` dex). NAS100, NIGHT and SKHYNIX are OKX-only. Notes on contract differences (collateral, reference price, trading hours) are in `app/config.py` and shown in the UI. Six markets (CXMT, DRAM, MINIMAX, SPCX, UNITREE, ZHIPU) are **ticker matches only**: always Low confidence, labeled "ticker match only", and left out of the default rankings (visible in the full list and with `include_unverified=true`). Strike's `underlyingType` is `COIN` for every market, so TradFi markets are identified with `interestRate == 0 and interestRateDampener > 0` from `premiumIndex`, plus an override list.
+The market list is discovered, not typed. Every hour the app fetches Strike's `exchangeInfo`, Hyperliquid's `meta` (main dex and the HIP-3 `xyz` dex) and OKX's swap instruments, normalizes each Strike market to `BASE-USD`, and matches it on each venue by contract type (perpetual, active, linear), quote and settlement currency (USD, USDT or USDC) and a reviewed naming table for venue-specific names (for example GOLD on Hyperliquid for XAU, CL for WTI, US500 on OKX for SP500). It never matches by stripping suffixes: LIT matches LIT, not LITE. If more than one listing fits, the match is reported as ambiguous with its candidates (see `/api/v1/markets`) and not used. If a venue's listing cannot be fetched, the last known match is kept, and if there is none the venue shows as unavailable, not "not listed". If Strike's own listing fails, the last-known map in `app/config.py` is used. Notes on contract differences (collateral, reference price, trading hours) are in `app/config.py` and shown in the UI. Markets whose underlying has not been reviewed, and a few reviewed ones whose equivalence could not be confirmed, are **ticker matches only**: always Low confidence, labeled "ticker match only", and left out of the default rankings (visible in the full list and with `include_unverified=true`; the current list is in `/llms.txt` and `/api/v1/markets`). Strike's `underlyingType` is `COIN` for every market, so TradFi markets are identified with `interestRate == 0 and interestRateDampener > 0` from `premiumIndex`, plus an override list.
 
 ### Report guard
 
@@ -167,6 +167,9 @@ curl -s "https://strike-edge.onrender.com/api/v1/switch?symbol=ETH-USD&side=long
 
 # Live funding, marks, volume and depth for every market
 curl -s "https://strike-edge.onrender.com/api/v1/snapshot"
+
+# Market list: how each Strike market was matched on each venue, with data state
+curl -s "https://strike-edge.onrender.com/api/v1/markets"
 
 # 30-day report, hourly funding history, health
 curl -s "https://strike-edge.onrender.com/api/v1/report"

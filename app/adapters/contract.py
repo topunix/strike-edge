@@ -127,6 +127,10 @@ class VenueAdapter(ABC):
     def create(cls, markets: list[MarketMap], budget_fraction: float) -> VenueAdapter:
         """Build the adapter with its own rate-limited UpstreamClient."""
 
+    def set_markets(self, markets: list[MarketMap]) -> None:
+        """Markets to quote, after discovery. Keeps only those the venue lists."""
+        self.markets = [m for m in markets if self.native_symbol(m)]
+
     async def start(self, budget_fraction: float) -> None:  # noqa: B027 (optional hook)
         """Optional startup work (read rate limits, contract sizes). Failures are tolerated."""
 

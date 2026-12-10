@@ -67,6 +67,11 @@ class MarketMap:
     hl_coin: str | None = None  # "BTC" or "xyz:TSLA" (HIP-3 dex prefix)
     okx_inst: str | None = None  # "BTC-USDT-SWAP"
     note: str = ""  # contract differences shown in the UI and README
+    asset_class_hint: str | None = None  # from venue categories, for unreviewed markets only
+    unreviewed: bool = False  # base not in the reviewed table (ASSET_CLASS)
+    # Venues where the match is unknown: (venue, "ambiguous" or "listing_failed"). Never "not
+    # listed": a venue in this list may well list the market.
+    unresolved: tuple[tuple[str, str], ...] = ()
 
     @property
     def base(self) -> str:
@@ -75,11 +80,13 @@ class MarketMap:
     @property
     def ticker_only(self) -> bool:
         """True when the match is by ticker only (contract equivalence unverified)."""
-        return self.base in _PRIVATE_NAMES
+        if self.base in _PRIVATE_NAMES:
+            return True
+        return self.unreviewed and bool(self.hl_coin or self.okx_inst)
 
     @property
     def asset_class(self) -> str:
-        return ASSET_CLASS.get(self.base, "us_equity")
+        return ASSET_CLASS.get(self.base) or self.asset_class_hint or "unknown"
 
     def fee_unverified(self, venue: str) -> bool:
         """HIP-3 deployer fee is not exposed by the Hyperliquid API."""
@@ -92,30 +99,25 @@ class MarketMap:
         return None
 
 
-# --- Symbol map -----------------------------------------------------------
-# Only exact underlying matches are mapped.
-# Sources (verified live 2026-10-21):
-#   Hyperliquid main dex: crypto majors.
-#   Hyperliquid HIP-3 dex "xyz" (the only HIP-3 dex with real volume): equities,
-#     gold, silver, WTI crude, S&P 500. Collateral is USDC.
-#   OKX USDT-margined linear swaps: crypto plus equity (instCategory 3) and
-#     commodity/index (instCategory 4) perps.
-# Contract differences: Strike margin asset is USDT, Hyperliquid collateral is
-# USDC, OKX is USDT-margined. TradFi markets follow underlying market hours, and
-# reference-price methodology differs per venue.
-
-_HL_MAIN = ("ADA", "BNB", "BTC", "ETH", "HYPE", "NEAR", "PUMP", "SOL", "XRP", "ZEC")
-_OKX_CRYPTO = (*_HL_MAIN, "NIGHT")
-_HL_XYZ_SAME = (
-    "AAOI", "COIN", "CRCL", "CXMT", "DRAM", "GOOGL", "MINIMAX", "MU", "NVDA",
-    "SNDK", "SPCX", "TSLA", "UNITREE", "ZHIPU", "SP500",
-)  # fmt: skip
-_HL_XYZ_RENAMED = {"XAU": "GOLD", "XAG": "SILVER", "WTI": "CL"}
-_OKX_TRADFI_SAME = (
-    "AAOI", "COIN", "CRCL", "CXMT", "DRAM", "GOOGL", "MINIMAX", "MU", "NVDA",
-    "SNDK", "SPCX", "TSLA", "UNITREE", "ZHIPU", "XAU", "XAG", "SKHYNIX",
-)  # fmt: skip
-_OKX_TRADFI_RENAMED = {"WTI": "CL", "SP500": "US500", "NAS100": "US100"}
+# --- Matching rules for market discovery (app/discovery.py) --------------------------------
+# Markets are discovered from Strike's own listing and matched against each venue's listing.
+# These tables hold what discovery cannot read from the APIs: venue-specific names for the same
+# underlying, reviewed non-matches and reviewed ambiguities. Only exact underlying matches count.
+# Contract differences: Hyperliquid collateral is USDC, OKX swaps are USDT-margined; TradFi
+# markets follow underlying market hours, and reference-price methodology differs per venue.
+VENUE_ALIASES: dict[str, dict[str, str]] = {  # Strike base -> the venue's base for it
+    HYPERLIQUID: {"XAU": "GOLD", "XAG": "SILVER", "WTI": "CL"},
+    OKX: {"WTI": "CL", "SP500": "US500", "NAS100": "US100"},
+}
+NO_MATCH: dict[tuple[str, str], str] = {  # reviewed: a similar listing is not the same underlying
+    (HYPERLIQUID, "NAS100"): "Hyperliquid xyz:XYZ100 is its own index, not the Nasdaq-100.",
+}
+REVIEWED_AMBIGUOUS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
+    (HYPERLIQUID, "SKHYNIX"): (
+        ("SKHX", "SKHY"),
+        "Hyperliquid xyz lists SKHX and SKHY; which one tracks the same listing is not verified.",
+    ),
+}
 
 _NOTES = {
     "WTI": "WTI crude futures reference. xyz:CL and OKX CL track front-month futures; roll "
@@ -131,29 +133,18 @@ _PRIVATE_NAMES = ("CXMT", "DRAM", "MINIMAX", "SPCX", "UNITREE", "ZHIPU")
 _PRIVATE_NOTE = (
     "Ticker match across venues; reference-price methodology is not verified and may differ."
 )
+_UNREVIEWED_NOTE = (
+    "Newly listed market, matched by venue listings only. The underlying has not been reviewed "
+    "yet, so this is a ticker match until it is."
+)
 
 
-def _build_symbol_map(strike_symbols: tuple[str, ...]) -> dict[str, MarketMap]:
-    out: dict[str, MarketMap] = {}
-    for sym in strike_symbols:
-        base = sym.removesuffix("-USD")
-        hl: str | None = None
-        okx: str | None = None
-        if base in _HL_MAIN:
-            hl = base
-        elif base in _HL_XYZ_SAME:
-            hl = f"xyz:{base}"
-        elif base in _HL_XYZ_RENAMED:
-            hl = f"xyz:{_HL_XYZ_RENAMED[base]}"
-        if base in _OKX_CRYPTO or base in _OKX_TRADFI_SAME:
-            okx = f"{base}-USDT-SWAP"
-        elif base in _OKX_TRADFI_RENAMED:
-            okx = f"{_OKX_TRADFI_RENAMED[base]}-USDT-SWAP"
-        note = _NOTES.get(base, "")
-        if base in _PRIVATE_NAMES:
-            note = _PRIVATE_NOTE
-        out[sym] = MarketMap(sym, hl, okx, note)
-    return out
+def market_note(base: str) -> str:
+    if base in _PRIVATE_NAMES:
+        return _PRIVATE_NOTE
+    if base not in ASSET_CLASS:
+        return _UNREVIEWED_NOTE
+    return _NOTES.get(base, "")
 
 
 # --- Trading hours (simple, no external calendar) --------------------------
@@ -164,12 +155,18 @@ def _build_symbol_map(strike_symbols: tuple[str, ...]) -> dict[str, MarketMap]:
 # break), private (pre-IPO names, hours unknown).
 # Perps on every venue trade 24/7, but while the underlying market is closed the
 # reference price is stale or gapped, so confidence is set to Low for those rows.
+# This table is also the list of reviewed markets: a discovered market whose base is not here is
+# flagged unreviewed (a ticker-only match). AAVE, AMD, DOGE, ENA, INTC, LIT, MSTR, SUI and UNI
+# were reviewed on 2026-12-10: same-name listings on Hyperliquid and OKX, mark prices within 1% of
+# Strike's.
 ASSET_CLASS: dict[str, str] = {
     **dict.fromkeys(
         ("ADA", "BNB", "BTC", "ETH", "HYPE", "NEAR", "NIGHT", "PUMP", "SOL", "XRP", "ZEC"),
         "crypto",
     ),
+    **dict.fromkeys(("AAVE", "DOGE", "ENA", "LIT", "SUI", "UNI"), "crypto"),
     **dict.fromkeys(("AAOI", "COIN", "CRCL", "GOOGL", "MU", "NVDA", "SNDK", "TSLA"), "us_equity"),
+    **dict.fromkeys(("AMD", "INTC", "MSTR"), "us_equity"),
     "SKHYNIX": "kr_equity",
     **dict.fromkeys(("SP500", "NAS100", "XAU", "XAG", "WTI"), "futures_24x5"),
     **dict.fromkeys(("CXMT", "DRAM", "MINIMAX", "SPCX", "UNITREE", "ZHIPU"), "private"),
@@ -185,15 +182,39 @@ US_EQUITY_HOLIDAYS = frozenset(
 )  # fmt: skip
 FUTURES_HOLIDAYS = frozenset({"2026-12-25", "2027-01-01", "2027-12-24"})
 
-STRIKE_SYMBOLS = (
-    "AAOI-USD", "ADA-USD", "BNB-USD", "BTC-USD", "COIN-USD", "CRCL-USD", "CXMT-USD",
-    "DRAM-USD", "ETH-USD", "GOOGL-USD", "HYPE-USD", "MINIMAX-USD", "MU-USD",
-    "NAS100-USD", "NEAR-USD", "NIGHT-USD", "NVDA-USD", "PUMP-USD", "SKHYNIX-USD",
-    "SNDK-USD", "SOL-USD", "SP500-USD", "SPCX-USD", "TSLA-USD", "UNITREE-USD",
-    "WTI-USD", "XAG-USD", "XAU-USD", "XRP-USD", "ZEC-USD", "ZHIPU-USD",
+# --- Last-known market map --------------------------------------------------------------
+# The live market list comes from discovery (app/discovery.py) at startup and every hour. This
+# map is only the fallback used until the first discovery succeeds, or while Strike's own listing
+# cannot be fetched. It is the result of discovery on the listings saved in tests/fixtures
+# (2026-10-21); tests/test_discovery.py checks that the two agree.
+# (Strike market, Hyperliquid coin, OKX instrument). None: not listed.
+_LAST_KNOWN: tuple[tuple[str, str | None, str | None], ...] = (
+    ("AAOI-USD", "xyz:AAOI", "AAOI-USDT-SWAP"), ("ADA-USD", "ADA", "ADA-USDT-SWAP"),
+    ("BNB-USD", "BNB", "BNB-USDT-SWAP"), ("BTC-USD", "BTC", "BTC-USDT-SWAP"),
+    ("COIN-USD", "xyz:COIN", "COIN-USDT-SWAP"), ("CRCL-USD", "xyz:CRCL", "CRCL-USDT-SWAP"),
+    ("CXMT-USD", "xyz:CXMT", "CXMT-USDT-SWAP"), ("DRAM-USD", "xyz:DRAM", "DRAM-USDT-SWAP"),
+    ("ETH-USD", "ETH", "ETH-USDT-SWAP"), ("GOOGL-USD", "xyz:GOOGL", "GOOGL-USDT-SWAP"),
+    ("HYPE-USD", "HYPE", "HYPE-USDT-SWAP"), ("MINIMAX-USD", "xyz:MINIMAX", "MINIMAX-USDT-SWAP"),
+    ("MU-USD", "xyz:MU", "MU-USDT-SWAP"), ("NAS100-USD", None, "US100-USDT-SWAP"),
+    ("NEAR-USD", "NEAR", "NEAR-USDT-SWAP"), ("NIGHT-USD", None, "NIGHT-USDT-SWAP"),
+    ("NVDA-USD", "xyz:NVDA", "NVDA-USDT-SWAP"), ("PUMP-USD", "PUMP", "PUMP-USDT-SWAP"),
+    ("SKHYNIX-USD", None, "SKHYNIX-USDT-SWAP"), ("SNDK-USD", "xyz:SNDK", "SNDK-USDT-SWAP"),
+    ("SOL-USD", "SOL", "SOL-USDT-SWAP"), ("SP500-USD", "xyz:SP500", "US500-USDT-SWAP"),
+    ("SPCX-USD", "xyz:SPCX", "SPCX-USDT-SWAP"), ("TSLA-USD", "xyz:TSLA", "TSLA-USDT-SWAP"),
+    ("UNITREE-USD", "xyz:UNITREE", "UNITREE-USDT-SWAP"), ("WTI-USD", "xyz:CL", "CL-USDT-SWAP"),
+    ("XAG-USD", "xyz:SILVER", "XAG-USDT-SWAP"), ("XAU-USD", "xyz:GOLD", "XAU-USDT-SWAP"),
+    ("XRP-USD", "XRP", "XRP-USDT-SWAP"), ("ZEC-USD", "ZEC", "ZEC-USDT-SWAP"),
+    ("ZHIPU-USD", "xyz:ZHIPU", "ZHIPU-USDT-SWAP"),
 )  # fmt: skip
+_LAST_KNOWN_UNRESOLVED = {"SKHYNIX-USD": ((HYPERLIQUID, "ambiguous"),)}
 
-SYMBOL_MAP: dict[str, MarketMap] = _build_symbol_map(STRIKE_SYMBOLS)
+SYMBOL_MAP: dict[str, MarketMap] = {
+    s: MarketMap(
+        s, hl, okx, market_note(s.removesuffix("-USD")),
+        unresolved=_LAST_KNOWN_UNRESOLVED.get(s, ()),
+    )
+    for s, hl, okx in _LAST_KNOWN
+}  # fmt: skip
 
 # --- TradFi / RWA classification ------------------------------------------
 # Default rule (Strike funding docs): interestRate == 0 and interestRateDampener > 0

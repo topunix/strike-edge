@@ -231,6 +231,7 @@ def home(request: Request) -> HTMLResponse:
     if c.tab == "hold":
         hold, hold_hidden = hold_rows(ctx, c)
     only = eng.strike_only(c.notional) if c.tab == "only" else []
+    only_unresolved = only_unresolved_rows(eng) if c.tab == "only" else []
     sw_ctx = switch_context(ctx, c) if c.tab == "switch" else {}
     return templates.TemplateResponse(
         request,
@@ -250,6 +251,7 @@ def home(request: Request) -> HTMLResponse:
             "switch_presets": SWITCH_PRESETS,
             "switch_preset_labels": SWITCH_PRESET_LABELS,
             "only": only,
+            "only_unresolved": only_unresolved,
             "n_only": len(eng.strike_only(c.notional)) if c.tab != "only" else len(only),
             "nav_tab": "opps" if c.tab in ("opps", "all", "unranked") else c.tab,
             "funding_view": funding_view,
@@ -343,6 +345,25 @@ def line_items_for(r: OpportunityRow, c: Controls) -> list[dict]:
     from app.api import line_items
 
     return [i.model_dump() for i in line_items(r, c.notional, c.fee == "maker")]
+
+
+def only_unresolved_rows(eng) -> list[dict]:
+    """Markets with no matched competitor where some venue's match is unknown.
+
+    They are left out of "Only on Strike" (a venue may well list them) and named here instead,
+    with the reason: an ambiguous match or a venue listing that could not be fetched.
+    """
+    why_text = {"ambiguous": "ambiguous match", "listing_failed": "listing could not be fetched"}
+    rows = []
+    for m in eng.markets.values():
+        if eng.competitors(m) or not eng.unresolved(m):
+            continue
+        reasons = [
+            f"{report.VENUE_LABEL.get(v, v)}: {why_text.get(why, why)}"
+            for v, why in eng.unresolved(m)
+        ]
+        rows.append({"market": m.base, "reasons": "; ".join(reasons)})
+    return rows
 
 
 def hold_rows(ctx: Context, c: Controls) -> tuple[list[dict], int]:
