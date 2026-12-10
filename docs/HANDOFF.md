@@ -148,3 +148,58 @@ application code changed in this phase.
 
 - 283 passed, 1 skipped (same as baseline).
 
+## Phase 2: Venue adapter refactor
+
+### What changed
+
+- `app/adapters/contract.py` (new): `VenueAdapter` abstract base class, `ListedMarket` (one market
+  as a venue lists it: native id, base, quote, settle currency, contract type, linear or inverse,
+  group such as a Hyperliquid dex, active flag), `MarketData` (the per-market, per-venue contract:
+  normalized and native id, funding per native interval, interval, per-hour rate, maker and taker
+  fee, bid and ask depth in USD, source and retrieval timestamps, staleness, `status`), and the
+  three status constants `available`, `not_listed`, `unavailable`.
+- Interface methods: `create(markets, budget_fraction)`, optional `start(budget_fraction)`,
+  `native_symbol(market)` (static), `list_markets()`, `fetch_quotes()`, `fetch_book(native)`,
+  `fetch_funding_history(market, start, end)`, and a concrete `market_data(...)`.
+- Strike, Hyperliquid and OKX adapters subclass it. New pure parsers `parse_markets` per venue
+  (Strike `exchangeInfo`, Hyperliquid `meta` per dex, OKX `public/instruments?instType=SWAP`).
+- `app/adapters/registry.py` (new): venue name to adapter class, plus `native_symbol(venue, m)`
+  and `lists(venue, m)`. The venue-name branches in `engine.py` (`competitors`, `native`),
+  `poller.py` (`_book_targets`), `backfill.py` (`has_market`), `report.py` (three loops) and
+  `runtime.py` (client and adapter construction, startup hooks) now go through the registry.
+- `tests/test_adapter_contract.py` (new, 32 tests): every adapter, against a MockTransport serving
+  the saved fixtures, must list typed perpetual markets, include every mapped market in its
+  listing, raise (never return empty) when the venue fails, return quotes keyed by normalized
+  market with matching native ids and consistent per-hour funding, return a sorted uncrossed
+  book, return sorted in-window history, and build `MarketData` correctly in all three states.
+- `tests/golden.py`, `tests/golden_hashes.json`, `tests/test_golden.py` (new): 90 cases. Every
+  dashboard tab and variant, every JSON endpoint (including report, history, healthz, llms.txt,
+  OpenAPI) and all four MCP tools, in three scenarios (normal, degraded with fetch failures and
+  stale data, two enabled venues). Hashes were captured on the untouched code before the
+  refactor, then the refactor was done; the test passes, so outputs are byte-identical.
+- README "Tests and tooling": one paragraph on the adapter interface, the contract suite and the
+  golden test.
+
+### Decisions
+
+- Status rule: `not_listed` only when the adapter says the venue does not list the market;
+  `unavailable` when it is listed but there is no quote or the quote is stale (over 5 minutes).
+  Stale counts as "could not be retrieved" because the app already treats stale data as unusable.
+- Depth is the USD value of the fetched levels (50 levels per side today), not the whole book.
+- Hyperliquid `list_markets` covers the main dex and `xyz` (the dexes the app already uses). Other
+  HIP-3 dexes are not listed, matching the existing decision in `app/config.py`. Collateral token
+  0 is reported as USDC; any other token as `TOKEN<n>` rather than guessed.
+- The poller uses `registry.native_symbol` (class-level) instead of the adapter instance, so the
+  existing duck-typed poller test doubles keep working unchanged.
+- `MarketData` is not yet part of any public output (Phase 2 must not change outputs). It is the
+  contract adapters are tested against and what later phases can expose additively.
+
+### Tests
+
+- 316 passed, 1 skipped. Baseline 283 plus 1 golden test plus 32 contract tests. No existing test
+  changed. `ruff check .` clean.
+
+### Not verified
+
+- `list_markets` against the live venues was not run in tests (fixtures only). The live endpoints
+  were reachable in Phase 0 and have the same shapes as the fixtures.

@@ -14,14 +14,10 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 from app import api
-from app.adapters import hyperliquid as hl
-from app.adapters import okx as okx_mod
 from app.adapters.base import UpstreamClient
-from app.adapters.hyperliquid import HyperliquidAdapter
-from app.adapters.okx import OkxAdapter
-from app.adapters.strike import StrikeAdapter
+from app.adapters.registry import ADAPTERS
 from app.backfill import Backfiller
-from app.config import HYPERLIQUID, OKX, STRIKE, SYMBOL_MAP, Settings
+from app.config import SYMBOL_MAP, Settings
 from app.db import Store
 from app.engine import Engine
 from app.middleware import SlidingWindowLimiter
@@ -64,25 +60,16 @@ async def background(ctx: api.Context) -> AsyncIterator[None]:
     settings, state, store, now = ctx.settings, ctx.state, ctx.store, ctx.now_ms
     markets = list(SYMBOL_MAP.values())
     f = settings.budget_fraction
-    clients: dict[str, UpstreamClient] = {
-        STRIKE: UpstreamClient(STRIKE, StrikeAdapter.make_bucket(fraction=f)),
-        HYPERLIQUID: UpstreamClient(HYPERLIQUID, hl.make_bucket(f)),
-        OKX: UpstreamClient(OKX, okx_mod.make_bucket(f), endpoint_buckets=okx_mod.make_buckets(f)),
-    }
+    adapters = {v: cls.create(markets, f) for v, cls in ADAPTERS.items()}
+    clients: dict[str, UpstreamClient] = {v: a.client for v, a in adapters.items()}
     ctx.clients = clients
-    adapters = {
-        STRIKE: StrikeAdapter(clients[STRIKE]),
-        HYPERLIQUID: HyperliquidAdapter(clients[HYPERLIQUID], markets),
-        OKX: OkxAdapter(clients[OKX], markets),
-    }
     enabled = {v: a for v, a in adapters.items() if v in settings.enabled_venues}
     tasks: list[asyncio.Task] = []
 
     async def start() -> None:
-        with contextlib.suppress(Exception):  # sized from exchangeInfo when reachable
-            await adapters[STRIKE].load_rate_limits(f)
-        with contextlib.suppress(Exception):
-            await adapters[OKX].load_instruments()
+        for a in adapters.values():  # rate limits, contract sizes; failures are tolerated
+            with contextlib.suppress(Exception):
+                await a.start(f)
         poller = Poller(settings, state, store, enabled, markets, now)
         ctx.backfiller = Backfiller(store, enabled, markets, now_ms=now)
         tasks.append(asyncio.create_task(poller.run_forever(), name="poller"))

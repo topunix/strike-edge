@@ -15,8 +15,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from app.adapters import registry
 from app.adapters.base import UpstreamError
-from app.config import HYPERLIQUID, OKX, STRIKE, MarketMap
+from app.config import MarketMap
 from app.db import BackfillState, Store
 from app.models import FundingPoint
 
@@ -32,7 +33,7 @@ class HistorySource(Protocol):
 
 
 def has_market(venue: str, m: MarketMap) -> bool:
-    return {STRIKE: True, HYPERLIQUID: bool(m.hl_coin), OKX: bool(m.okx_inst)}[venue]
+    return registry.lists(venue, m)
 
 
 @dataclass

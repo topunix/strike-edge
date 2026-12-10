@@ -325,6 +325,8 @@ python scripts/check_layout.py http://127.0.0.1:8000 docs/screenshots   # Playwr
 python scripts/capture_examples.py http://127.0.0.1:8000                # refresh /llms.txt examples
 ```
 
+Venue access goes through one adapter interface (`app/adapters/contract.py`, registered in `app/adapters/registry.py`), and every adapter must pass the contract suite in `tests/test_adapter_contract.py`. `tests/test_golden.py` checks that the dashboard, JSON API, MCP tools and report render exactly as recorded in `tests/golden_hashes.json`; regenerate with `python -m tests.golden --write` only for an intended output change.
+
 The calculation tests include hand-worked dollar scenarios, funding sign conventions, 1h versus 8h intervals, missing versus zero funding, OKX contract-size conversion, pagination, stale exclusion and a regression test on a real ETH and SOL hour. The Playwright check loads every page at 375px and 1280px, asserts no horizontal overflow and that charts render, and saves screenshots.
 
 ## What's next
