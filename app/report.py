@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 
 from app import calc
+from app.adapters import registry
 from app.config import HYPERLIQUID, OKX, STRIKE, MarketMap, Settings
 from app.db import Store
 from app.models import Book, FundingPoint
@@ -280,10 +281,9 @@ def build_report(
     reports: list[MarketReport] = []
     for m in markets:
         pts = {STRIKE: store.get_funding(STRIKE, m.strike, since)}
-        if m.hl_coin:
-            pts[HYPERLIQUID] = store.get_funding(HYPERLIQUID, m.strike, since)
-        if m.okx_inst:
-            pts[OKX] = store.get_funding(OKX, m.strike, since)
+        for other in registry.COMPETITORS:
+            if registry.lists(other, m):
+                pts[other] = store.get_funding(other, m.strike, since)
         series = {v: hourly_series(p, hours) for v, p in pts.items()}
         mr = MarketReport(
             m.strike, m.asset_class, m.ticker_only, m.note, {v: len(s) for v, s in series.items()}
@@ -293,7 +293,7 @@ def build_report(
         if sv:
             mr.strike_negative_pct = sum(1 for x in sv if x < 0) / len(sv)
             mr.strike_positive_pct = sum(1 for x in sv if x > 0) / len(sv)
-        for other in (HYPERLIQUID, OKX):
+        for other in registry.COMPETITORS:
             if other not in series or not series[STRIKE] or not series[other]:
                 continue
             e_s = slippage.get((STRIKE, m.strike), unavailable)
@@ -613,8 +613,8 @@ def funding_history_hourly(
     hours = window_hours(now_ms, days)
     since = (hours[0] - 8 * HOUR) if hours else 0
     out: dict[str, list[tuple[int, float | None]]] = {}
-    for venue, present in ((STRIKE, True), (HYPERLIQUID, bool(m.hl_coin)), (OKX, bool(m.okx_inst))):
-        if not present:
+    for venue in (STRIKE, *registry.COMPETITORS):
+        if not registry.lists(venue, m):
             continue
         s = hourly_series(store.get_funding(venue, symbol, since), hours)
         out[venue] = [(h, s.get(h)) for h in hours]
@@ -635,8 +635,8 @@ def cumulative_for_symbol(
     since = (hours[0] - 8 * HOUR) if hours else 0
     s = hourly_series(store.get_funding(STRIKE, m.strike, since), hours)
     out: dict[str, dict[str, list[tuple[int, float]]]] = {}
-    for other, present in ((HYPERLIQUID, bool(m.hl_coin)), (OKX, bool(m.okx_inst))):
-        if not present:
+    for other in registry.COMPETITORS:
+        if not registry.lists(other, m):
             continue
         o = hourly_series(store.get_funding(other, m.strike, since), hours)
         if not s or not o:

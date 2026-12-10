@@ -13,8 +13,9 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from app.adapters import registry
 from app.adapters.base import UpstreamError
-from app.config import HYPERLIQUID, OKX, STRIKE, MarketMap, Settings
+from app.config import STRIKE, MarketMap, Settings
 from app.db import Store
 from app.engine import Engine
 from app.state import LiveState
@@ -50,12 +51,9 @@ class Poller:
         """(strike symbol, venue-native symbol) for every matched market on a venue."""
         out = []
         for m in self.markets:
-            if venue == STRIKE:
-                out.append((m.strike, m.strike))
-            elif venue == HYPERLIQUID and m.hl_coin:
-                out.append((m.strike, m.hl_coin))
-            elif venue == OKX and m.okx_inst:
-                out.append((m.strike, m.okx_inst))
+            native = registry.native_symbol(venue, m)
+            if native:
+                out.append((m.strike, native))
         return out
 
     async def _venue_cycle(self, venue: str) -> None:
@@ -103,7 +101,8 @@ class Poller:
     def snapshot_payload(self, now: int) -> dict:
         """Compact record: quotes plus the ranked opportunities at default parameters."""
         s = self.settings
-        engine = Engine(s, self.state, self.store, lambda: now)
+        markets = {m.strike: m for m in self.markets}
+        engine = Engine(s, self.state, self.store, lambda: now, markets)
         ranked, _ = engine.opportunities(s.default_notional, s.default_hours, "taker")
         quotes = {
             v: {

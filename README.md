@@ -60,7 +60,7 @@ Strike Edge adds what a Strike trader needs: Strike coverage, results after fees
 <summary><b>Screenshots (mobile and desktop)</b></summary>
 
 <p>
-<img src="docs/screenshots/home-mobile.jpg" width="240" alt="Strike Edge dashboard on a 375px phone: headline and controls">
+<img src="docs/screenshots/home-mobile.jpg" width="240" alt="Strike Edge dashboard on a 375px phone: where Strike is cheapest right now">
 <img src="docs/screenshots/home-hold-mobile.jpg" width="240" alt="Cheapest venue to hold a long position, shown as cards on a 375px phone">
 <img src="docs/screenshots/report-charts-mobile.jpg" width="240" alt="Funding history and cumulative estimated net charts on a 375px phone">
 </p>
@@ -73,11 +73,12 @@ Desktop: [report](docs/screenshots/report-desktop.jpg) and [cheapest to hold](do
 
 ## What it shows
 
+- **Where Strike is cheapest right now.** The first block on the dashboard lists the markets where Strike is the cheapest venue to hold your position, for your size, holding period, direction and fee type, each with an "Open on Strike" link to that market. It uses the same holding-cost estimate as "Cheapest to hold". Next to it is how many markets each venue wins; a tie, or a market with usable data on only one venue, counts for no venue. If Strike wins nothing, it says so and shows the cheapest venue instead.
 - **Two-leg strategy.** Long one venue, short another, equal notional. Net = funding on both legs minus fees on four fills minus slippage on four fills. It also shows break-even hours (round-trip costs divided by net hourly carry, only when carry is positive) and basis in bps. Rows are ranked by estimated net dollars after costs, never by raw spread.
 - **Cheapest venue to hold.** One long or short position: entry and exit fees plus slippage plus funding for the holding period, per venue, with the best venue, the worst venue and the dollar gap. A direction toggle switches between long and short.
 - **Move to Strike?** If you already hold a long or short on Hyperliquid or OKX, it compares keeping the position there with closing it and reopening on Strike over 1 week, 2 weeks or 1 month: the estimated saving (or a plain "staying is cheaper"), what switching costs up front, the hours until it pays for itself, and how often Strike was the cheaper venue for your side over the last 30 days.
 - **Periods.** Rows show 1-day, 1-week and 1-month estimates side by side, assuming current funding persists. Round-trip costs are paid once, so short holds rarely cover them. The dashboard defaults to a 1-week hold.
-- **Markets only on Strike.** Any Strike market without a matched competitor appears in its own section; today all 31 Strike markets have a match.
+- **Markets only on Strike.** Any Strike market without a matched competitor appears in its own section. The count is computed from the live market list; a market whose match is ambiguous or whose venue listing could not be fetched is named separately, never shown as unlisted.
 - **Historical report (`/report`).** 30 days of funding for every matched market: share of hours the two-leg carry was positive, days to cover round-trip fees, cumulative estimated net over 7 and 30 days, longest favorable stretch, and the share of hours Strike was the cheaper venue for longs and shorts. It starts with generated key findings and has two charts.
 
 ## How it uses Strike's API
@@ -137,7 +138,7 @@ Based on data freshness (all legs under 2 minutes), book depth at your size, and
 
 ### Symbol map
 
-Only exact underlying matches are mapped: all 31 Strike markets match on OKX; 28 also match on Hyperliquid (10 on the main dex, 18 on the HIP-3 `xyz` dex). NAS100, NIGHT and SKHYNIX are OKX-only. Notes on contract differences (collateral, reference price, trading hours) are in `app/config.py` and shown in the UI. Six markets (CXMT, DRAM, MINIMAX, SPCX, UNITREE, ZHIPU) are **ticker matches only**: always Low confidence, labeled "ticker match only", and left out of the default rankings (visible in the full list and with `include_unverified=true`). Strike's `underlyingType` is `COIN` for every market, so TradFi markets are identified with `interestRate == 0 and interestRateDampener > 0` from `premiumIndex`, plus an override list.
+The market list is discovered, not typed. Every hour the app fetches Strike's `exchangeInfo`, Hyperliquid's `meta` (main dex and the HIP-3 `xyz` dex) and OKX's swap instruments, normalizes each Strike market to `BASE-USD`, and matches it on each venue by contract type (perpetual, active, linear), quote and settlement currency (USD, USDT or USDC) and a reviewed naming table for venue-specific names (for example GOLD on Hyperliquid for XAU, CL for WTI, US500 on OKX for SP500). It never matches by stripping suffixes: LIT matches LIT, not LITE. If more than one listing fits, the match is reported as ambiguous with its candidates (see `/api/v1/markets`) and not used. If a venue's listing cannot be fetched, the last known match is kept, and if there is none the venue shows as unavailable, not "not listed". If Strike's own listing fails, the last-known map in `app/config.py` is used. Notes on contract differences (collateral, reference price, trading hours) are in `app/config.py` and shown in the UI. Markets whose underlying has not been reviewed, and a few reviewed ones whose equivalence could not be confirmed, are **ticker matches only**: always Low confidence, labeled "ticker match only", and left out of the default rankings (visible in the full list and with `include_unverified=true`; the current list is in `/llms.txt` and `/api/v1/markets`). Strike's `underlyingType` is `COIN` for every market, so TradFi markets are identified with `interestRate == 0 and interestRateDampener > 0` from `premiumIndex`, plus an override list.
 
 ### Report guard
 
@@ -167,6 +168,9 @@ curl -s "https://strike-edge.onrender.com/api/v1/switch?symbol=ETH-USD&side=long
 
 # Live funding, marks, volume and depth for every market
 curl -s "https://strike-edge.onrender.com/api/v1/snapshot"
+
+# Market list: how each Strike market was matched on each venue, with data state
+curl -s "https://strike-edge.onrender.com/api/v1/markets"
 
 # 30-day report, hourly funding history, health
 curl -s "https://strike-edge.onrender.com/api/v1/report"
@@ -293,7 +297,7 @@ Open http://127.0.0.1:8000. Quotes arrive within seconds, order books fill in ov
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `STRIKE_REFERRAL_CODE` | none | If set, "Trade on Strike" links use `https://v2.strikefinance.org/referral/accept?code=CODE`, else they link to Strike without a code. |
+| `STRIKE_REFERRAL_CODE` | none | If set, "Trade on Strike" links use `https://v2.strikefinance.org/referral/accept?code=CODE`, else they link to Strike without a code. "Open on Strike" links (one market) never carry a code. |
 | `ENABLED_VENUES` | `strike,hyperliquid,okx` | Venues to poll. |
 | `DEFAULT_NOTIONAL` | `10000` | Position size in USD. |
 | `DEFAULT_HOURS` | `24` | API default holding period. |
@@ -322,10 +326,15 @@ ruff check .
 pytest                 # unit, API, rate-limit and UI tests on saved real fixtures
 pytest --live          # one live smoke test against the real APIs (skipped by default)
 python scripts/check_layout.py http://127.0.0.1:8000 docs/screenshots   # Playwright, 375px and 1280px
+python scripts/check_htmx.py http://127.0.0.1:8000                      # Playwright, partial loads
 python scripts/capture_examples.py http://127.0.0.1:8000                # refresh /llms.txt examples
 ```
 
+Venue access goes through one adapter interface (`app/adapters/contract.py`, registered in `app/adapters/registry.py`), and every adapter must pass the contract suite in `tests/test_adapter_contract.py`. `tests/test_golden.py` checks that the dashboard, JSON API, MCP tools and report render exactly as recorded in `tests/golden_hashes.json`; regenerate with `python -m tests.golden --write` only for an intended output change.
+
 The calculation tests include hand-worked dollar scenarios, funding sign conventions, 1h versus 8h intervals, missing versus zero funding, OKX contract-size conversion, pagination, stale exclusion and a regression test on a real ETH and SOL hour. The Playwright check loads every page at 375px and 1280px, asserts no horizontal overflow and that charts render, and saves screenshots.
+
+The dashboard is server-rendered and works with JavaScript off: every control is a plain link or form. With JavaScript on, [htmx](https://htmx.org) (served from `app/static/vendor`, checked against its integrity hash) swaps only the results region and updates the address bar; the per-venue freshness labels in the header come with every swap, and browser back and forward reload the page from the server. `scripts/check_htmx.py` checks this in headless Chromium (tab, direction and period switches, back and forward, one request per action, no duplicate handlers or timers, JavaScript off). One run makes about 30 page requests, so back-to-back runs can reach the 60-per-minute inbound limit; wait a minute between runs.
 
 ## What's next
 

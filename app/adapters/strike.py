@@ -11,6 +11,7 @@ import time
 from typing import Any
 
 from app.adapters.base import TokenBucket, UpstreamClient
+from app.adapters.contract import PERPETUAL, ListedMarket, VenueAdapter
 from app.config import STRIKE, STRIKE_BASE, MarketMap, is_tradfi
 from app.models import Book, Funding, FundingPoint, Quote
 
@@ -74,7 +75,28 @@ def parse_funding_history(data: dict, start_ms: int, end_ms: int) -> list[Fundin
     return sorted(out)
 
 
-class StrikeAdapter:
+def parse_markets(info: dict) -> list[ListedMarket]:
+    """/v2/exchangeInfo symbols -> listed perpetual markets."""
+    out = []
+    for s in info.get("symbols", []):
+        if s.get("contractType") != "PERPETUAL":
+            continue
+        out.append(
+            ListedMarket(
+                venue=STRIKE,
+                native_symbol=s["symbol"],
+                base=s["baseAsset"],
+                quote=s["quoteAsset"],
+                settle=s.get("marginAsset") or s["quoteAsset"],
+                contract_type=PERPETUAL,
+                linear=True,
+                active=s.get("status") == "trading",
+            )
+        )
+    return out
+
+
+class StrikeAdapter(VenueAdapter):
     venue = STRIKE
 
     def __init__(self, client: UpstreamClient, base: str = STRIKE_BASE) -> None:
@@ -93,6 +115,21 @@ class StrikeAdapter:
         if limit:
             self.client.bucket = self.make_bucket(limit, fraction)
         return limit
+
+    @classmethod
+    def create(cls, markets: list[MarketMap], budget_fraction: float) -> StrikeAdapter:
+        return cls(UpstreamClient(STRIKE, cls.make_bucket(fraction=budget_fraction)))
+
+    async def start(self, budget_fraction: float) -> None:
+        await self.load_rate_limits(budget_fraction)  # size the bucket from exchangeInfo
+
+    @staticmethod
+    def native_symbol(market: MarketMap) -> str | None:
+        return market.strike
+
+    async def list_markets(self) -> list[ListedMarket]:
+        info = await self.client.get(f"{self.base}/price/v2/exchangeInfo", weight=W_INFO)
+        return parse_markets(info)
 
     async def fetch_quotes(self) -> dict[str, Quote]:
         premium = await self.client.get(f"{self.base}/price/v2/premiumIndex", weight=W_PREMIUM)

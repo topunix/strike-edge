@@ -14,6 +14,7 @@ import time
 
 from app import calc
 from app.adapters.base import TokenBucket, UpstreamClient
+from app.adapters.contract import PERPETUAL, ListedMarket, VenueAdapter
 from app.config import OKX, OKX_BASE, MarketMap
 from app.models import Book, Funding, FundingPoint, Quote
 
@@ -121,7 +122,33 @@ def parse_funding_history(rows: list[dict]) -> list[FundingPoint]:
     return out
 
 
-class OkxAdapter:
+def parse_markets(instruments: dict) -> list[ListedMarket]:
+    """public/instruments?instType=SWAP -> listed perpetual markets (linear and inverse).
+
+    The underlying ("BTC-USDT") gives base and quote; settleCcy is the margin currency.
+    """
+    out = []
+    for i in instruments["data"]:
+        if i.get("instType", "SWAP") != "SWAP":
+            continue
+        base, _, quote = (i.get("uly") or i.get("instFamily") or "").partition("-")
+        out.append(
+            ListedMarket(
+                venue=OKX,
+                native_symbol=i["instId"],
+                base=base,
+                quote=quote,
+                settle=i.get("settleCcy", ""),
+                contract_type=PERPETUAL,
+                linear=i.get("ctType") == "linear",
+                group=i.get("instCategory"),
+                active=i.get("state") == "live",
+            )
+        )
+    return out
+
+
+class OkxAdapter(VenueAdapter):
     venue = OKX
 
     def __init__(self, client: UpstreamClient, markets: list[MarketMap], base: str = OKX_BASE):
@@ -130,13 +157,32 @@ class OkxAdapter:
         self.markets = [m for m in markets if m.okx_inst]
         self.contract_base: dict[str, float] = {}  # instId -> base per contract
 
-    async def load_instruments(self) -> None:
-        data = await self.client.get(
+    @classmethod
+    def create(cls, markets: list[MarketMap], budget_fraction: float) -> OkxAdapter:
+        f = budget_fraction
+        return cls(UpstreamClient(OKX, make_bucket(f), endpoint_buckets=make_buckets(f)), markets)
+
+    async def start(self, budget_fraction: float) -> None:
+        await self.load_instruments()  # contract sizes for the book conversion
+
+    @staticmethod
+    def native_symbol(market: MarketMap) -> str | None:
+        return market.okx_inst
+
+    async def _instruments(self) -> dict:
+        return await self.client.get(
             f"{self.base}/api/v5/public/instruments",
             params={"instType": "SWAP"},
             endpoint="instruments",
         )
+
+    async def load_instruments(self) -> None:
+        self.contract_base = parse_contract_sizes(await self._instruments())
+
+    async def list_markets(self) -> list[ListedMarket]:
+        data = await self._instruments()
         self.contract_base = parse_contract_sizes(data)
+        return parse_markets(data)
 
     async def fetch_quotes(self) -> dict[str, Quote]:
         wanted = {m.okx_inst: m.strike for m in self.markets if m.okx_inst}

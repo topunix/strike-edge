@@ -161,6 +161,8 @@ details > summary h2 { margin: 0; display: inline; }
     grid-template-areas: "market strat net per be basis conf trade";
   }
   .rows.hold .cells { grid-template-columns: minmax(64px, 0.8fr) minmax(130px, 1.3fr) minmax(130px, 1.3fr) minmax(90px, 1fr) minmax(230px, 2.2fr) minmax(84px, 0.7fr) minmax(120px, 1.1fr); grid-template-areas: "market strat w gap per conf trade"; }
+  .rows.wins .cells { grid-template-columns: minmax(64px, 0.8fr) minmax(150px, 1.4fr) minmax(260px, 2.6fr) minmax(84px, 0.7fr) minmax(120px, 1.1fr); grid-template-areas: "market strat per conf trade"; }
+  .rows.wins .cells .lbl { display: block; }  /* no header row here, so cells keep their labels */
   .rows.only .cells { grid-template-columns: minmax(64px, 0.8fr) minmax(180px, 2.4fr) minmax(200px, 1.8fr) minmax(90px, 0.9fr) minmax(120px, 1.1fr); grid-template-areas: "market strat per conf trade"; }
   .cells .lbl { display: none; }       /* the header row labels the columns on wide screens */
   .c-per .lbl { display: block; }
@@ -232,3 +234,9 @@ details[open] > summary::before { transform: rotate(90deg); }
   .sw-top-pos, .sw-top-save, .sw-top-meta, .sw-top a .badge { grid-column: auto; }
   .sw-top-save { text-align: left; }
 }
+.cheapest { margin: 12px 0 4px; }
+.cheapest h2 { margin-bottom: 4px; }
+
+/* htmx: dim the results while a control request is in flight */
+#results { transition: opacity 0.15s; }
+#results.htmx-request { opacity: 0.55; pointer-events: none; }

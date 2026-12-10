@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import textwrap
+from collections.abc import Iterable
 from pathlib import Path
 
 from app.config import TAGLINE
@@ -35,7 +37,23 @@ def captured_at() -> str:
         return "unknown"
 
 
-def llms_text(base_url: str) -> str:
+def ticker_only_line(markets: Iterable) -> str:
+    """The ticker-only bullet, computed from the current market list (never typed by hand)."""
+    names = sorted(m.base for m in markets if m.ticker_only)
+    listed = ", ".join(names) if names else "none right now"
+    text = (
+        f"Ticker-only matches ({listed}) are not ranked unless you pass include_unverified=true; "
+        "they still appear in the unranked list."
+    )
+    return textwrap.fill(text, width=92, initial_indent="- ", subsequent_indent="  ")
+
+
+def llms_text(base_url: str, markets: Iterable | None = None) -> str:
+    """`markets`: the engine's current MarketMap values; defaults to the built-in map."""
+    if markets is None:
+        from app.config import SYMBOL_MAP
+
+        markets = SYMBOL_MAP.values()
     b = base_url
     return f"""# Strike Edge
 
@@ -105,14 +123,22 @@ Web dashboard: {b}/   Historical report: {b}/report
    Real response (abridged to 3 points per series; captured {captured_at()}):
 {example("history")}
 
-7. {b}/healthz
+7. {b}/api/v1/markets
+   The market list and how it was matched. Strike's markets are discovered from its own
+   listing and matched to each venue on contract type, quote and settlement currency and a
+   reviewed naming table. Per market and venue: match_status (matched, not_listed,
+   ambiguous, listing_failed) and data_state (available, not_listed, unavailable). A failed
+   fetch is "unavailable", never "not_listed". Ambiguous matches list their candidates and
+   are not used. Counts (strike_markets, compared, strike_only, ambiguous) are computed.
+
+8. {b}/healthz
    Per-venue status, last error, freshness and upstream request counts.
    Real response (captured {captured_at()}):
 {example("healthz")}
 
 ## MCP server (for AI assistants)
 
-8. {b}/mcp
+9. {b}/mcp
    Remote MCP endpoint (Streamable HTTP, stateless JSON, no auth, read-only). Tools:
    get_opportunities(min_net_usd, notional, hours, fee_mode, direction, symbol, include_unverified),
    get_holding_cost(symbol, side, notional, hours, fee_mode), get_report(symbol optional),
@@ -152,8 +178,7 @@ Web dashboard: {b}/   Historical report: {b}/report
   commodities), for ticker-only matches, and lowered one level when the Hyperliquid HIP-3
   deployer fee is unverified (hl_fee_unverified=true).
 - Rows with insufficient liquidity at your notional are excluded from rankings.
-- Ticker-only matches (CXMT, DRAM, MINIMAX, SPCX, UNITREE, ZHIPU) are not ranked unless you
-  pass include_unverified=true; they still appear in the unranked list.
+{ticker_only_line(markets)}
 
 ## Rate limits
 

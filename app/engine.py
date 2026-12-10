@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from app import calc, report
+from app.adapters import registry
 from app.config import (
     PRESETS_HOURS,
     STALE_AFTER_MS,
@@ -150,14 +151,18 @@ class Engine:
 
     # -- helpers ---------------------------------------------------------
     def competitors(self, m: MarketMap) -> list[str]:
-        out = []
-        for venue, present in (("hyperliquid", bool(m.hl_coin)), ("okx", bool(m.okx_inst))):
-            if present and venue in self.settings.enabled_venues:
-                out.append(venue)
-        return out
+        return [
+            v
+            for v in registry.COMPETITORS
+            if registry.lists(v, m) and v in self.settings.enabled_venues
+        ]
+
+    def unresolved(self, m: MarketMap) -> list[tuple[str, str]]:
+        """Enabled venues where the match is ambiguous or the listing could not be fetched."""
+        return [(v, why) for v, why in m.unresolved if v in self.settings.enabled_venues]
 
     def native(self, venue: str, m: MarketMap) -> str:
-        return {STRIKE: m.strike, "hyperliquid": m.hl_coin, "okx": m.okx_inst}[venue] or ""
+        return registry.native_symbol(venue, m) or ""
 
     def leg(self, venue: str, m: MarketMap, notional: float, fee_mode: str) -> Leg:
         now = self.now_ms()
@@ -435,8 +440,8 @@ class Engine:
     def strike_only(self, notional: float) -> list[StrikeOnlyRow]:
         out = []
         for m in self.markets.values():
-            if self.competitors(m):
-                continue
+            if self.competitors(m) or self.unresolved(m):
+                continue  # compared, or a venue's match is unknown: not "only on Strike"
             lg = self.leg(STRIKE, m, notional, "taker")
             is_open, reason = self.hour_status(m)
             out.append(

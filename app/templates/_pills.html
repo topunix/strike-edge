@@ -1,0 +1,8 @@
+<ul class="pills" id="pills" aria-label="Data freshness per venue"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {% for p in pills %}
+  <li class="pill {{ p.status }}" title="{{ p.iso }}{% if p.error %} | last error: {{ p.error }}{% endif %}">
+    <span class="dot" aria-hidden="true"></span>{{ p.name }}
+    <span class="ago">{% if p.status == 'stale' %}stale, {% elif p.status == 'degraded' %}rate limited, {% endif %}{{ p.ago }}</span>
+  </li>
+  {% endfor %}
+</ul>

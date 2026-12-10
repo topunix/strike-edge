@@ -447,7 +447,9 @@ def test_readme_quickstart_uses_live_base_url_and_notes_localhost_once():
     quick = r.split("## API quickstart")[1].split("## Use with AI agents")[0]
     assert quick.count("http://127.0.0.1:8000") == 1
     assert "http://127.0.0.1:8000/api" not in quick
-    assert quick.count('curl -s "https://strike-edge.onrender.com/') == 7
+    assert (
+        quick.count('curl -s "https://strike-edge.onrender.com/') == 8
+    )  # Phase 3 added /api/v1/markets
 
 
 def test_readme_mcp_questions_order_and_small_wording_fixes():
@@ -476,8 +478,13 @@ def test_readme_mcp_questions_order_and_small_wording_fixes():
     assert "geo-blocks our hosting region" in r and "US servers" not in r
     assert "(View A)" not in r and "(View B)" not in r
     assert (
-        "Any Strike market without a matched competitor appears in its own section; today all 31 Strike markets have a match"
+        "Any Strike market without a matched competitor appears in its own section. The count is computed"
         in r
+    )
+    assert "today all 31" not in r and "all 31 Strike markets" not in r  # counts are computed
+    assert (
+        "a market whose match is ambiguous or whose venue listing could not be fetched is named"
+        " separately, never shown as unlisted" in r
     )
 
 

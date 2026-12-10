@@ -89,3 +89,13 @@
   </div>
 </div>
 {% endmacro %}
+
+{# htmx progressive enhancement: the href stays authoritative; these swap only #results. #}
+{% macro hx(url) %}hx-get="{{ url }}" hx-target="#results" hx-swap="outerHTML" hx-push-url="true" hx-indicator="#results"{% endmacro %}
+
+{# Forms: submit (Enter or Update) or a change of one of the form's own selects. Typing in a
+   number field sends nothing. #}
+{% macro hx_form() %}hx-get="/" hx-trigger="submit, change from:find select" hx-target="#results" hx-swap="outerHTML" hx-push-url="true" hx-indicator="#results"{% endmacro %}
+
+{# A same-page link that changes query params: plain href plus the htmx swap. #}
+{% macro link(qs) %}href="/?{{ qs }}" {{ hx('/?' ~ qs) }}{% endmacro %}
