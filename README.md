@@ -326,12 +326,15 @@ ruff check .
 pytest                 # unit, API, rate-limit and UI tests on saved real fixtures
 pytest --live          # one live smoke test against the real APIs (skipped by default)
 python scripts/check_layout.py http://127.0.0.1:8000 docs/screenshots   # Playwright, 375px and 1280px
+python scripts/check_htmx.py http://127.0.0.1:8000                      # Playwright, partial loads
 python scripts/capture_examples.py http://127.0.0.1:8000                # refresh /llms.txt examples
 ```
 
 Venue access goes through one adapter interface (`app/adapters/contract.py`, registered in `app/adapters/registry.py`), and every adapter must pass the contract suite in `tests/test_adapter_contract.py`. `tests/test_golden.py` checks that the dashboard, JSON API, MCP tools and report render exactly as recorded in `tests/golden_hashes.json`; regenerate with `python -m tests.golden --write` only for an intended output change.
 
 The calculation tests include hand-worked dollar scenarios, funding sign conventions, 1h versus 8h intervals, missing versus zero funding, OKX contract-size conversion, pagination, stale exclusion and a regression test on a real ETH and SOL hour. The Playwright check loads every page at 375px and 1280px, asserts no horizontal overflow and that charts render, and saves screenshots.
+
+The dashboard is server-rendered and works with JavaScript off: every control is a plain link or form. With JavaScript on, [htmx](https://htmx.org) (served from `app/static/vendor`, checked against its integrity hash) swaps only the results region and updates the address bar; the per-venue freshness labels in the header come with every swap, and browser back and forward reload the page from the server. `scripts/check_htmx.py` checks this in headless Chromium (tab, direction and period switches, back and forward, one request per action, no duplicate handlers or timers, JavaScript off). One run makes about 30 page requests, so back-to-back runs can reach the 60-per-minute inbound limit; wait a minute between runs.
 
 ## What's next
 

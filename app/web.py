@@ -214,6 +214,15 @@ def common(request: Request, ctx: Context, page: str) -> dict:
     }
 
 
+HTMX_VARY = {"Vary": "HX-Request, HX-History-Restore-Request"}
+
+
+def is_partial_request(request: Request) -> bool:
+    """htmx swap request: send only the results region. History restores need the full page."""
+    h = request.headers
+    return h.get("hx-request") == "true" and h.get("hx-history-restore-request") != "true"
+
+
 # --- pages ------------------------------------------------------------------------------------
 @router.get("/", response_class=HTMLResponse, include_in_schema=False)
 def home(request: Request) -> HTMLResponse:
@@ -234,10 +243,12 @@ def home(request: Request) -> HTMLResponse:
     only_unresolved = only_unresolved_rows(eng) if c.tab == "only" else []
     sw_ctx = switch_context(ctx, c) if c.tab == "switch" else {}
     cheapest = cheapest_now(ctx, c) if c.tab != "switch" else None
+    partial = is_partial_request(request)
     return templates.TemplateResponse(
         request,
-        "index.html",
+        "_results.html" if partial else "index.html",
         {
+            "partial": partial,
             **common(request, ctx, "home"),
             "c": c,
             "top": top,
@@ -266,6 +277,7 @@ def home(request: Request) -> HTMLResponse:
                 ("switch", "Move to Strike?"),
             ],  # fmt: skip
         },
+        headers=HTMX_VARY,
     )
 
 

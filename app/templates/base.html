@@ -6,6 +6,9 @@
 <title>{% block title %}Strike Edge{% endblock %}</title>
 <meta name="description" content="Find where a perp trade costs less across Strike, Hyperliquid and OKX, after funding, fees, spread and slippage. Every number is an honest estimate.">
 <link rel="stylesheet" href="/static/app.css">
+<meta name="htmx-config" content='{"historyCacheSize": 0, "refreshOnHistoryMiss": true}'>
+<script src="/static/vendor/htmx-2.0.4.min.js" integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+" defer></script>
+<script src="/static/app.js" defer></script>
 {% block head %}{% endblock %}
 </head>
 <body>
@@ -19,14 +22,7 @@
         <a href="/docs">API</a>
       </nav>
     </div>
-    <ul class="pills" aria-label="Data freshness per venue">
-      {% for p in pills %}
-      <li class="pill {{ p.status }}" title="{{ p.iso }}{% if p.error %} | last error: {{ p.error }}{% endif %}">
-        <span class="dot" aria-hidden="true"></span>{{ p.name }}
-        <span class="ago">{% if p.status == 'stale' %}stale, {% elif p.status == 'degraded' %}rate limited, {% endif %}{{ p.ago }}</span>
-      </li>
-      {% endfor %}
-    </ul>
+    {% include "_pills.html" %}
   </div>
 </header>
 <main class="wrap">
@@ -40,7 +36,6 @@
     <p class="fine">Information only. No trading, wallets, logins or user funds. Built by topunix. Not affiliated with Strike, Hyperliquid or OKX.</p>
   </div>
 </footer>
-<script src="/static/app.js" defer></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

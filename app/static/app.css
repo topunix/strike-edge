@@ -236,3 +236,7 @@ details[open] > summary::before { transform: rotate(90deg); }
 }
 .cheapest { margin: 12px 0 4px; }
 .cheapest h2 { margin-bottom: 4px; }
+
+/* htmx: dim the results while a control request is in flight */
+#results { transition: opacity 0.15s; }
+#results.htmx-request { opacity: 0.55; pointer-events: none; }

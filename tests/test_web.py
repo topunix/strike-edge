@@ -414,3 +414,111 @@ def test_old_framing_is_not_served_anywhere():
         assert phrase not in c.get(path).text, path
     assert new in c.get("/llms.txt").text.split("schema_version")[0]
     assert new in c.get("/openapi.json").json()["info"]["description"].replace("\n", " ")
+
+
+# --- htmx partial swaps ---------------------------------------------------------------
+def test_home_htmx_partial_vs_full_page_and_vary():
+    _, c = make()
+    url = "/?notional=10000&hours=168&fee=taker&side=long&tab=hold"
+    full = c.get(url)
+    part = c.get(url, headers={"HX-Request": "true"})
+    restore = c.get(url, headers={"HX-Request": "true", "HX-History-Restore-Request": "true"})
+    assert "<html" in full.text and "<head" in full.text and 'id="results"' in full.text
+    assert "<html" not in part.text and "<head" not in part.text
+    assert (
+        part.text.lstrip().startswith('<div id="results"') and "Cheapest venue to hold" in part.text
+    )
+    assert 'class="intro"' not in part.text and 'id="how"' not in part.text
+    assert "<html" in restore.text and 'id="how"' in restore.text
+    for resp in (full, part, restore):
+        assert "HX-Request" in resp.headers["vary"]
+    region, oob = part.text.strip().split('\n<ul class="pills" id="pills"', 1)
+    assert region in full.text  # one source of truth for the region
+    # the regression fix: every partial carries the freshness pills, swapped out of band into
+    # the header, identical to what a full page load shows there
+    oob = '<ul class="pills" id="pills"' + oob
+    assert ' hx-swap-oob="true"' in oob and "hx-swap-oob" not in full.text
+    assert oob.replace(' hx-swap-oob="true"', "") in full.text
+    assert "hx-swap-oob" not in restore.text
+
+
+def test_home_controls_carry_htmx_attrs_and_plain_hrefs():
+    _, c = make()
+    html = c.get("/?notional=25000&hours=168&fee=maker&side=short&tab=hold").text
+    for href in (
+        "/?notional=25000&amp;hours=24&amp;fee=maker&amp;side=short&amp;tab=hold",
+        "/?notional=25000&amp;hours=168&amp;fee=maker&amp;side=long&amp;tab=hold",
+        "/?notional=25000&amp;hours=168&amp;fee=maker&amp;side=short&amp;tab=only",
+    ):
+        assert f'href="{href}" hx-get="{href}" hx-target="#results" hx-swap="outerHTML"' in html
+    assert html.count('hx-push-url="true"') >= 8
+    # the Move to Strike? tab keeps omitting side
+    sw = re.search(r'href="(/\?[^"]*tab=switch[^"]*)" hx-get="\1"', html)
+    assert sw and "side=" not in sw.group(1)
+    assert '<form class="controls" method="get" action="/" aria-label="Controls" hx-get="/"' in html
+
+
+def test_in_region_query_links_and_form_triggers_use_htmx():
+    _, c = make()
+    for tab in ("opps", "all", "unranked", "hold", "only", "switch"):
+        html = c.get(f"/?tab={tab}&hours=168").text
+        assert not re.findall(r'<a [^>]*href="/\?[^"]*"(?![^>]*hx-get)[^>]*>', html), tab
+    assert 'hx-trigger="submit, change from:find select"' in c.get("/?tab=opps").text
+    assert 'hx-trigger="submit, change from:find select"' in c.get("/?tab=switch").text
+    assert (
+        'href="/?' in c.get("/?tab=opps").text and ">Full ranked list" in c.get("/?tab=opps").text
+    )
+
+
+# --- htmx re-land: vendored script, history config, the swapped region --------------------------
+def test_htmx_is_vendored_and_matches_its_integrity_hash():
+    import base64
+    import hashlib
+
+    _, c = make()
+    html = c.get("/").text
+    tag = re.search(
+        r'<script src="(/static/vendor/htmx-[\d.]+\.min\.js)" integrity="([^"]+)"', html
+    )
+    assert tag, "htmx script tag"
+    body = c.get(tag.group(1))
+    assert body.status_code == 200
+    digest = base64.b64encode(hashlib.sha384(body.content).digest()).decode()
+    assert tag.group(2) == f"sha384-{digest}"
+    assert not re.search(r'<script[^>]+src="https?://', html)  # no third-party script hosts
+    assert (Path(__file__).parent.parent / "app/static/vendor/htmx-LICENSE.txt").exists()
+
+
+def test_scripts_load_from_head_so_a_body_swap_never_reruns_them():
+    _, c = make()
+    for path in ("/", "/?tab=hold"):
+        body = c.get(path).text.split("<body>", 1)[1]
+        assert "<script" not in body, path
+
+
+def test_history_restores_come_from_the_server_not_a_local_snapshot():
+    _, c = make()
+    html = c.get("/").text
+    cfg = re.search(r"<meta name=\"htmx-config\" content='([^']+)'>", html).group(1)
+    import json
+
+    assert json.loads(cfg) == {"historyCacheSize": 0, "refreshOnHistoryMiss": True}
+
+
+def test_cheapest_block_and_report_line_are_inside_the_swapped_region():
+    _, c = make()
+    part = c.get("/?side=short&tab=hold", headers={"HX-Request": "true"}).text
+    assert "Where Strike is cheapest right now" in part and "A $10,000 short" in part
+    assert 'class="report-line"' in part
+    full = c.get("/?tab=hold").text
+    results = full.index('<div id="results"')
+    assert full.index("<h1>") < results < full.index("Where Strike is cheapest right now")
+
+
+def test_form_triggers_only_on_its_own_selects_never_on_typing():
+    _, c = make()
+    for tab in ("opps", "switch"):
+        html = c.get(f"/?tab={tab}").text
+        forms = re.findall(r"<form [^>]*>", html)
+        assert forms and all('hx-trigger="submit, change from:find select"' in f for f in forms)
+        assert "keyup" not in html and 'hx-trigger="input' not in html

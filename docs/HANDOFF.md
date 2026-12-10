@@ -384,3 +384,99 @@ application code changed in this phase.
 - The screenshots in `docs/screenshots` were not regenerated, so the README home screenshot
   predates the new block.
 - Whether Strike's `/trade/<base>` route is stable is not documented; it was observed only.
+
+## Phase 5: Re-land htmx partial loads
+
+### History
+
+- `9471cec` "Swap only the results region for homepage controls via htmx" (2026-10-23) and its
+  revert `52cb13b` 30 minutes later. The cause: the venue freshness pills live in the header in
+  `base.html`, outside `#results`. Partial swaps replaced only `#results`, so the pills kept the
+  values from the first full page load. There is no client-side ticker or polling; the pills are
+  server-rendered, so nothing else could update them.
+
+### What changed
+
+- Re-applied `9471cec` on top of Phases 3 and 4: its region diff applied cleanly (one hunk with
+  fuzz) to the current template. `_results.html` holds the swappable region; `index.html`
+  includes it; HX-Request (not a history restore) gets the partial; `Vary: HX-Request,
+  HX-History-Restore-Request`; every in-region `/?` link keeps a plain `href` and gains
+  `hx-get`, `hx-target`, `hx-swap`, `hx-push-url`; `hx-sync="this:replace"` on `#results`
+  aborts a request that is overtaken; the region dims while a request is in flight. The original
+  commit's test changes were carried over.
+- The Phase 4 block and the report headline line moved inside `#results`, so they follow the
+  controls on every swap. The headline line's wrapper is now `section.report-line` (it had no
+  styles of its own); the page title and lede stay outside.
+- Fix, by out-of-band swap: `_pills.html` (one template for the header and for partials, with
+  `id="pills"`). Every partial response ends with the pills marked `hx-swap-oob="true"`, so
+  htmx replaces the header pills with values computed in the same request as the numbers.
+- htmx 2.0.4 is vendored at `app/static/vendor/htmx-2.0.4.min.js` (from the npm registry
+  tarball; its sha384 equals the SRI hash the original commit pinned) with its 0BSD license,
+  instead of loading from the unpkg CDN.
+- History: `<meta name="htmx-config">` sets `historyCacheSize: 0` and
+  `refreshOnHistoryMiss: true`. Browser back and forward therefore reload the page from the
+  server instead of restoring a local snapshot (which would show old freshness).
+- Scripts moved from the end of `<body>` to `<head>` with `defer` (same execution order).
+- Forms trigger on `submit, change from:find select` (the original had `from:select`, which binds
+  to every select on the page, not only the form's own).
+- `scripts/check_htmx.py` (new): the headless Chromium check below. README "Tests and tooling"
+  documents it and the progressive enhancement.
+
+### Decisions
+
+- Out-of-band swap rather than a re-initialized ticker. There is no ticker to re-initialize, and
+  adding one would mean timers, extra requests and the duplicate-interval risk the prompt warns
+  about. The OOB pills come in the same response as the numbers, so they cannot disagree with
+  them and cost no extra request.
+- Back and forward reload rather than htmx's server restore (`HX-History-Restore-Request`).
+  While testing, two quick back or forward steps sent two restore requests outside `hx-sync`,
+  and whichever answered last won, so the page could show a different view from the address
+  bar. A browser reload is serialized by the browser and always fresh. Cost: one full page load
+  per back or forward step. The server still honors `HX-History-Restore-Request` with a full
+  page, as before.
+- Scripts in `<head>`: htmx's server history restore swaps the whole `<body>`, which would re-run
+  any scripts in it and duplicate handlers. With reloads this path is no longer used, but the
+  move keeps it safe if the config changes.
+
+### Verification in headless Chromium (`scripts/check_htmx.py`)
+
+Run against a local server on live data, 5 runs in a row, all passed. Each action first
+overwrites every pill's text with a sentinel, then requires server text back. Checked:
+- tab switch, side switch, period preset, Enter in the size field, fee select change, back
+  (twice) and forward: pills updated every time, one `#pills` and one `#results` in the page;
+- one request to `/` per action and nothing else (no separate freshness requests), never more
+  than one request in flight;
+- after 15 more partial navigations plus back and forward: a fee change sends exactly one
+  request (no duplicate handlers), typing a number sends none, no `setInterval` was ever created,
+  no page errors;
+- with JavaScript off, tab links and the form work as full-page navigation.
+Negative control: with the OOB pills removed, the check fails on every step ("freshness pills
+not updated"), which is the original regression.
+
+Note: the app's inbound limit (60 requests a minute per client) applies to page loads too.
+Back-to-back runs from one machine hit it (htmx does not swap a 429), so the 5-run test used a
+local server with the limit raised through `create_app(rate_limit_per_minute=...)`. A single run
+makes about 30 requests and passes under the default limit.
+
+### Output changes (golden hashes regenerated)
+
+- 33 of 93 cases changed: every dashboard page and the 3 report pages (through `base.html`).
+  For all 33, the visible text and the list of link targets, in order, are identical to Phase 4;
+  only markup changed (htmx attributes, `id="pills"`, the region wrapper, scripts in `<head>`,
+  the config meta). JSON API, MCP tools, llms.txt and OpenAPI are byte-identical.
+- Test edits, intended: the original commit's two regex relaxations in `tests/test_switch.py`;
+  its "one source of truth" assertion in `tests/test_web.py` now splits the OOB pills from the
+  region and checks they match the header of a full page.
+
+### Tests
+
+- 376 passed, 2 skipped (live). Phase 4 was 368. New: the original commit's 3 htmx tests and 5
+  more (vendored file matches its SRI and no third-party script host, scripts not in `<body>`,
+  history config, Phase 4 block inside the region, form triggers).
+- `scripts/check_layout.py` against the local server: passed.
+- `ruff check .` and `ruff format --check` on `app`, `tests`, `scripts` clean.
+
+### Not verified
+
+- Browsers other than Chromium.
+- Behavior on Render (CDN or proxy caching of HTML with `Vary`); no deploy was made.
