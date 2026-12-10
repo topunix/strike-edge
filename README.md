@@ -73,6 +73,7 @@ Desktop: [report](docs/screenshots/report-desktop.jpg) and [cheapest to hold](do
 
 ## What it shows
 
+- **Where Strike is cheapest right now.** The first block on the dashboard lists the markets where Strike is the cheapest venue to hold your position, for your size, holding period, direction and fee type, each with an "Open on Strike" link to that market. It uses the same holding-cost estimate as "Cheapest to hold". Next to it is how many markets each venue wins; a tie, or a market with usable data on only one venue, counts for no venue. If Strike wins nothing, it says so and shows the cheapest venue instead.
 - **Two-leg strategy.** Long one venue, short another, equal notional. Net = funding on both legs minus fees on four fills minus slippage on four fills. It also shows break-even hours (round-trip costs divided by net hourly carry, only when carry is positive) and basis in bps. Rows are ranked by estimated net dollars after costs, never by raw spread.
 - **Cheapest venue to hold.** One long or short position: entry and exit fees plus slippage plus funding for the holding period, per venue, with the best venue, the worst venue and the dollar gap. A direction toggle switches between long and short.
 - **Move to Strike?** If you already hold a long or short on Hyperliquid or OKX, it compares keeping the position there with closing it and reopening on Strike over 1 week, 2 weeks or 1 month: the estimated saving (or a plain "staying is cheaper"), what switching costs up front, the hours until it pays for itself, and how often Strike was the cheaper venue for your side over the last 30 days.
@@ -296,7 +297,7 @@ Open http://127.0.0.1:8000. Quotes arrive within seconds, order books fill in ov
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `STRIKE_REFERRAL_CODE` | none | If set, "Trade on Strike" links use `https://v2.strikefinance.org/referral/accept?code=CODE`, else they link to Strike without a code. |
+| `STRIKE_REFERRAL_CODE` | none | If set, "Trade on Strike" links use `https://v2.strikefinance.org/referral/accept?code=CODE`, else they link to Strike without a code. "Open on Strike" links (one market) never carry a code. |
 | `ENABLED_VENUES` | `strike,hyperliquid,okx` | Venues to poll. |
 | `DEFAULT_NOTIONAL` | `10000` | Position size in USD. |
 | `DEFAULT_HOURS` | `24` | API default holding period. |

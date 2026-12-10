@@ -6,6 +6,11 @@
 <section class="intro">
   <h1>Find where your perp trade costs less, after fees.</h1>
   <p class="lede">Honest estimates after fees, funding and slippage, compared across Strike, Hyperliquid and OKX.</p>
+</section>
+
+{% if cheapest %}{% include "_cheapest.html" %}{% endif %}
+
+<section class="intro">
   {% if headline %}
   <p class="headline"><strong>{{ headline }}</strong> <a href="/report">Read the full report</a></p>
   {% elif history_loading %}

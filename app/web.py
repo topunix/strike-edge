@@ -233,6 +233,7 @@ def home(request: Request) -> HTMLResponse:
     only = eng.strike_only(c.notional) if c.tab == "only" else []
     only_unresolved = only_unresolved_rows(eng) if c.tab == "only" else []
     sw_ctx = switch_context(ctx, c) if c.tab == "switch" else {}
+    cheapest = cheapest_now(ctx, c) if c.tab != "switch" else None
     return templates.TemplateResponse(
         request,
         "index.html",
@@ -252,6 +253,7 @@ def home(request: Request) -> HTMLResponse:
             "switch_preset_labels": SWITCH_PRESET_LABELS,
             "only": only,
             "only_unresolved": only_unresolved,
+            "cheapest": cheapest,
             "n_only": len(eng.strike_only(c.notional)) if c.tab != "only" else len(only),
             "nav_tab": "opps" if c.tab in ("opps", "all", "unranked") else c.tab,
             "funding_view": funding_view,
@@ -364,6 +366,64 @@ def only_unresolved_rows(eng) -> list[dict]:
         ]
         rows.append({"market": m.base, "reasons": "; ".join(reasons)})
     return rows
+
+
+CHEAPEST_SHOWN = 6  # rows in the "where Strike is cheapest" block; the rest are one click away
+
+
+def cheapest_now(ctx: Context, c: Controls) -> dict:
+    """Where Strike is the cheapest venue to hold the chosen side right now.
+
+    No second ranking: every number is the engine's holding-cost result (the one behind the
+    Cheapest to hold tab and /api/v1/holding-cost) for the user's size, period, side and fees.
+    A market counts for a venue only when that venue is strictly cheaper than every other venue
+    with usable data: ties, and markets where only one venue has usable data, count for nobody.
+    Same default filter as Cheapest to hold: ticker-only matches only with `unverified`.
+    """
+    eng = ctx.engine
+    enabled = [v for v in ALL_VENUES if v in ctx.settings.enabled_venues]
+    wins: list[dict] = []
+    elsewhere: list[dict] = []
+    by_venue = dict.fromkeys(enabled, 0)
+    ties = compared = 0
+    for m in eng.markets.values():
+        if not eng.competitors(m) or (m.ticker_only and not c.unverified):
+            continue
+        res = eng.holding_cost(m, c.side, c.notional, c.hours, c.fee)
+        costs = {v.venue: v.cost.total_cost_usd for v in res.venues if v.rankable}
+        if res.best is None or len(costs) < 2:
+            continue
+        compared += 1
+        best_v, best_cost = res.best
+        if sum(1 for x in costs.values() if x == best_cost) > 1:
+            ties += 1
+            continue
+        rival = calc.best_worst_for_direction({v: x for v, x in costs.items() if v != best_v})[0]
+        row = {
+            "market": m,
+            "venue": best_v,
+            "cost": best_cost,
+            "rival": rival[0],
+            "rival_cost": rival[1],
+            "margin": rival[1] - best_cost,
+            "conf": next(v.confidence for v in res.venues if v.venue == best_v),
+            "open": res.market_open,
+            "closed_reason": res.closed_reason,
+            "url": ctx.settings.market_url(m.base) if best_v == STRIKE else None,
+        }
+        by_venue[best_v] = by_venue.get(best_v, 0) + 1
+        (wins if best_v == STRIKE else elsewhere).append(row)
+    for rows in (wins, elsewhere):
+        rows.sort(key=lambda r: (-r["margin"], r["market"].strike))
+    return {
+        "wins": wins[:CHEAPEST_SHOWN],
+        "more": max(0, len(wins) - CHEAPEST_SHOWN),
+        "elsewhere": elsewhere[:CHEAPEST_SHOWN],
+        "n_wins": len(wins),
+        "compared": compared,
+        "ties": ties,
+        "by_venue": by_venue,
+    }
 
 
 def hold_rows(ctx: Context, c: Controls) -> tuple[list[dict], int]:

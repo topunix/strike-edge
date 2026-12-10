@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from urllib.parse import quote
 
 STRIKE = "strike"
 HYPERLIQUID = "hyperliquid"
@@ -242,6 +243,9 @@ def is_tradfi(
     return interest_rate == 0 and dampener > 0
 
 
+STRIKE_MARKET_URL = "https://v2.strikefinance.org/trade/{base}"
+
+
 @dataclass(frozen=True)
 class Settings:
     strike_referral_code: str | None = None
@@ -279,6 +283,15 @@ class Settings:
         if venue == HYPERLIQUID and market is not None and market.hl_dex:
             rate *= self.hl_hip3_fee_multiplier
         return rate
+
+    def market_url(self, base: str) -> str:
+        """Plain link to one market on Strike's web app (no referral, no builder code).
+
+        Strike does not document market URLs. Its own navigation links /trade/btc, and the
+        /trade/[token] route was checked on 2026-12-10 to open the right market for every live
+        Strike market from the lower-case base. Fixed host; the base is URL-quoted.
+        """
+        return STRIKE_MARKET_URL.format(base=quote(base.lower(), safe=""))
 
     def trade_url(self) -> str:
         if self.strike_referral_code:

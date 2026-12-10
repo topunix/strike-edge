@@ -185,7 +185,9 @@ def test_home_explains_why_short_holds_rarely_pay():
 
 def test_break_even_is_on_every_card_including_mobile():
     _, c = make()
-    for html in (c.get("/").text, c.get("/?tab=all").text):
+    for page in (c.get("/").text, c.get("/?tab=all").text):
+        # opportunity cards only: the "Where Strike is cheapest" block above has its own cards
+        html = re.sub(r'<section class="cheapest".*?\n</section>', "", page, flags=re.S)
         tops = (
             rows_in(html)
             if 'id="top"' in html

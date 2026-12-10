@@ -1,0 +1,45 @@
+{% from "_macros.html" import badge_conf, market_badges with context %}
+{% macro cost_text(x) %}{% if x is none %}n/a{% elif x < 0 %}you are paid {{ money(-x, False) }}{% else %}costs {{ money(x, False) }}{% endif %}{% endmacro %}
+<section class="cheapest" id="cheapest" aria-labelledby="cheapest-h">
+  <h2 id="cheapest-h">Where Strike is cheapest right now</h2>
+  <p class="sub">A {{ money(c.notional, False) }} {{ c.side }} held {{ c.label }}, {{ c.fee }} fees: entry and exit fees, slippage and funding, the same estimate as <a href="/?{{ c.qs(tab='hold') }}">Cheapest to hold</a>. Change size, period, fees or direction below.</p>
+  {% if cheapest.compared == 0 %}
+  <p class="notice">No market has usable data from Strike and another venue yet, so there is nothing to compare.</p>
+  {% else %}
+  <p class="fine">Cheapest venue for a {{ c.side }}, out of {{ cheapest.compared }} markets with usable data on at least two venues: {% for v, n in cheapest.by_venue.items() %}{{ vn(v) }} {{ n }}{{ ', ' if not loop.last }}{% endfor %}{% if cheapest.ties %}, tied {{ cheapest.ties }}{% endif %}.</p>
+  {% if cheapest.wins %}
+  <div class="rows wins">
+    {% for w in cheapest.wins %}
+    <article class="row">
+      <div class="cells">
+        <div class="c-market"><strong>{{ w.market.base }}</strong><div class="tags">{{ market_badges(w.market, w.closed_reason if not w.open) }}</div></div>
+        <div class="c-strat"><span class="lbl">On Strike</span>{{ cost_text(w.cost) }}</div>
+        <div class="c-per"><div><span class="lbl">Next cheapest</span>{{ vn(w.rival) }}, {{ cost_text(w.rival_cost) }}</div><div><span class="lbl">Strike saves</span><span class="num">{{ money(w.margin, False) }}</span></div></div>
+        <div class="c-conf">{{ badge_conf(w.conf) }}</div>
+        <div class="c-trade"><a class="btn primary" href="{{ w.url }}" rel="noopener" target="_blank">Open on Strike</a></div>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% if cheapest.more %}<p class="fine">Strike is also cheapest for {{ cheapest.more }} more {{ 'market' if cheapest.more == 1 else 'markets' }}. <a href="/?{{ c.qs(tab='hold') }}">See every market in Cheapest to hold</a>.</p>{% endif %}
+  {% else %}
+  <p class="notice">Right now Strike is not the cheapest venue for any {{ c.side }} at this size and period.{% if cheapest.elsewhere %} Here is where each is cheapest instead.{% endif %}</p>
+  {% if cheapest.elsewhere %}
+  <div class="rows wins">
+    {% for w in cheapest.elsewhere %}
+    <article class="row">
+      <div class="cells">
+        <div class="c-market"><strong>{{ w.market.base }}</strong><div class="tags">{{ market_badges(w.market, w.closed_reason if not w.open) }}</div></div>
+        <div class="c-strat"><span class="lbl">Cheapest venue</span>{{ vn(w.venue) }}, {{ cost_text(w.cost) }}</div>
+        <div class="c-per"><div><span class="lbl">Next cheapest</span>{{ vn(w.rival) }}, {{ cost_text(w.rival_cost) }}</div><div><span class="lbl">Saves</span><span class="num">{{ money(w.margin, False) }}</span></div></div>
+        <div class="c-conf">{{ badge_conf(w.conf) }}</div>
+        <div class="c-trade"><a class="btn outline" href="/?{{ c.qs(tab='hold') }}">Compare</a></div>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% endif %}
+  <p class="fine">Estimates only, assuming current funding persists; not profit and not guaranteed. Ties and markets with usable data on only one venue count for no venue. The full comparison, including where Strike costs more, is below.</p>
+  {% endif %}
+</section>

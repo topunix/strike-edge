@@ -302,3 +302,85 @@ application code changed in this phase.
 - The hourly loop was not run for an hour; its body (`refresh_markets`) is tested directly.
 - What Strike's web app does with a brand-new market's URL was not checked (Phase 4 topic).
 - The `xyz:ANT` underlying is unknown.
+
+## Phase 4: Action-first homepage
+
+### What changed
+
+- New block "Where Strike is cheapest right now" (`app/templates/_cheapest.html`), shown directly
+  under the page title on every dashboard tab except "Move to Strike?" (that tab has its own
+  inputs and its own Strike-first answer). The historical headline and the rest of the page
+  follow unchanged.
+- `app/web.py` `cheapest_now()`: for each compared market it calls `engine.holding_cost` with the
+  user's notional, hours, side and fee mode, the same result behind "Cheapest to hold" and
+  `/api/v1/holding-cost`. It does not rank anything itself: it reads the engine's `best` and,
+  for the "next cheapest" column, applies the existing `calc.best_worst_for_direction` to the
+  other venues. Rows are ordered by how much cheaper the winner is than the next venue.
+- Each Strike win has an "Open on Strike" button to that market. Up to 6 rows, then a link to
+  "Cheapest to hold" for the rest.
+- A count line always shows how many markets each venue wins (for example, live on 2026-12-10
+  for a $10,000 long held 1 week: Strike 7, Hyperliquid 11, OKX 15 of 33). Strike's losses are
+  visible at the top, not only its wins.
+- If Strike wins nothing: "Right now Strike is not the cheapest venue for any long at this size
+  and period." plus up to 6 markets with their cheapest venue (button: Compare, to the hold tab).
+- `Settings.market_url(base)` and `STRIKE_MARKET_URL` in `app/config.py`.
+- README "What it shows" gained a bullet; the `STRIKE_REFERRAL_CODE` row says "Open on Strike"
+  links never carry a code. CSS: a wide-screen grid for the new rows.
+
+### Decisions
+
+- What counts as a win. Strike must be strictly cheaper than every other venue with usable data
+  (fresh, funding present, enough depth at the size). A tie counts for no venue (the engine's
+  `min` would otherwise pick Strike, which is listed first). A market where only one venue has
+  usable data counts for no venue: there is nothing to beat.
+- Ticker-only matches follow the same rule as "Cheapest to hold": out by default, in with
+  `unverified=1`. Low-confidence wins are shown with their Low badge, not hidden; hiding them
+  would favor no one but would hide data, and the badge already says how far to trust them.
+- "Show the best venue instead" is read as: for the same settings, list where each market is
+  cheapest, with that venue named. There is no per-market link for Hyperliquid or OKX (not in
+  scope, and Phase 7 owns outbound venue links), so the button goes to the full comparison.
+- URL state: the block reads notional, hours, fee, side and tab from the existing controls and
+  writes no new parameters. Its links use the existing `c.qs()`, so state is kept.
+
+### Strike market links and builder codes (research)
+
+- Strike's docs describe no web URL per market. Its own site navigation links `/trade/btc` and
+  `/trade/btc?long=btc&short=eth`, and the Next.js build manifest has a `/trade/[token]` route.
+  On 2026-12-10 every one of the 41 live markets was fetched at `/trade/<lower-case base>` and the
+  server-rendered page named the right market. An unknown token silently falls back to BTC-USD,
+  so a renamed market would open BTC; the hourly discovery only lists markets Strike lists.
+- The URL is a constant on a fixed host (`v2.strikefinance.org`), base URL-quoted, not an env
+  var: request targets stay on fixed hosts, and a route change is a one-line code change.
+- Builder codes: Strike's docs describe them only for API order flow (an `X-Builder-Fee-Bps`
+  header on `POST /v2/order` after a wallet-signed approval, maximum 100 bps). Nothing in the
+  docs attaches a builder code to a link. Per the prompt, no builder code was added; the plain
+  link ships.
+- Referral codes: "Open on Strike" links carry no referral code even when `STRIKE_REFERRAL_CODE`
+  is set. The existing "Trade on Strike" buttons keep their current behavior (flag 4 in Phase 0
+  still applies to them). Labeled, geo-filtered referral links are Phase 7.
+
+### Output changes (golden hashes regenerated)
+
+- 30 of 93 golden cases changed: every dashboard page except the switch tab. In each, the diff
+  against Phase 3 is a single added hunk (the new section, plus the intro split in two) and no
+  removed lines. JSON API, MCP tools, report, llms.txt, OpenAPI and the switch tab are
+  byte-identical.
+- Test edit, intended: `test_break_even_is_on_every_card_including_mobile` in `tests/test_web.py`
+  scanned every card on the page; it now skips the new block, whose cards have no break-even.
+
+### Tests
+
+- 368 passed, 2 skipped (live). Phase 3 was 354 passed. New: 14 in `tests/test_cheapest.py`
+  (position on the page, wins equal an independent engine check for both sides, ordering, URL
+  state with a non-default size, period, fee, side and tab, link format with no referral code,
+  URL quoting, Strike wins nothing, switch tab, no comparable data, ties, single-venue markets,
+  margin against the next venue not the worst, venue counts, ticker-only rule).
+- `scripts/check_layout.py` against a local server on live data: passed (375px and 1280px, no
+  overflow). Screenshots were checked by eye.
+- `ruff check` and `ruff format --check` clean.
+
+### Not verified
+
+- The screenshots in `docs/screenshots` were not regenerated, so the README home screenshot
+  predates the new block.
+- Whether Strike's `/trade/<base>` route is stable is not documented; it was observed only.
